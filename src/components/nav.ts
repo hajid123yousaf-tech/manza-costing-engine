@@ -1,4 +1,4 @@
-import { LayoutDashboard, Users, type LucideIcon } from "lucide-react";
+import { BookOpen, LayoutDashboard, Users, type LucideIcon } from "lucide-react";
 
 export interface NavItem {
   href: string;
@@ -23,5 +23,12 @@ export const NAV: NavItem[] = [
     icon: Users,
     match: (p) =>
       p === "/attendance-salary" || p.startsWith("/attendance-salary/"),
+  },
+  {
+    href: "/ledgers",
+    label: "Ledgers",
+    shortLabel: "Ledgers",
+    icon: BookOpen,
+    match: (p) => p === "/ledgers" || p.startsWith("/ledgers/"),
   },
 ];

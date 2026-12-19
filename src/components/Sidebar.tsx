@@ -54,7 +54,9 @@ export function Sidebar() {
       <p className="mt-auto pt-6 text-[0.78rem] leading-relaxed text-ink-soft">
         {pathname.startsWith("/attendance-salary")
           ? "Salary figures are in PKR."
-          : "Totals are in PKR unless a sheet sets another display currency."}
+          : pathname.startsWith("/ledgers")
+            ? "Books are in PKR. Supplier ledgers use the supplier's currency."
+            : "Totals are in PKR unless a sheet sets another display currency."}
       </p>
     </aside>
   );
