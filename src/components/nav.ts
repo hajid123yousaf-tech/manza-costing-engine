@@ -1,4 +1,4 @@
-import { BookOpen, LayoutDashboard, Users, type LucideIcon } from "lucide-react";
+import { BookOpen, FlaskConical, LayoutDashboard, Users, type LucideIcon } from "lucide-react";
 
 export interface NavItem {
   href: string;
@@ -30,5 +30,12 @@ export const NAV: NavItem[] = [
     shortLabel: "Ledgers",
     icon: BookOpen,
     match: (p) => p === "/ledgers" || p.startsWith("/ledgers/"),
+  },
+  {
+    href: "/formulae",
+    label: "Formulae",
+    shortLabel: "Formulae",
+    icon: FlaskConical,
+    match: (p) => p === "/formulae" || p.startsWith("/formulae/"),
   },
 ];
