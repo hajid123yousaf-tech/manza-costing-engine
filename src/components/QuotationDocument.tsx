@@ -16,7 +16,8 @@ function usdFormat(n: number, grouping: boolean): string {
 }
 /** Plain number for the price input. */
 export const usdDigits = (n: number) => usdFormat(n, false);
-export const usdText = (n: number) => `USD ${usdFormat(n, true)}`;
+export const priceText = (n: number, currency: string) => `${currency} ${usdFormat(n, true)}`;
+export const usdText = (n: number) => priceText(n, "USD");
 
 /** The printable A4 quotation, shared by the cost sheet quotation and the manual one. */
 export function QuotationDocument({
@@ -25,6 +26,7 @@ export function QuotationDocument({
   validDays,
   term,
   port,
+  currency = "USD",
   customer,
   children,
 }: {
@@ -34,6 +36,7 @@ export function QuotationDocument({
   term: PriceTerm;
   /** Destination port, used for CNF and CIF. */
   port: string;
+  currency?: string;
   customer: ReactNode;
   /** Table rows: No., Item, Size, Fabric, Price. */
   children: ReactNode;
@@ -69,7 +72,7 @@ export function QuotationDocument({
                 <th className="px-3 py-2.5">Item</th>
                 <th className="px-3 py-2.5">Size</th>
                 <th className="px-3 py-2.5">Fabric</th>
-                <th className="px-3 py-2.5 text-right">{term} price (USD / pc)</th>
+                <th className="px-3 py-2.5 text-right">{term} price ({currency} / pc)</th>
               </tr>
             </thead>
             <tbody>
@@ -81,7 +84,7 @@ export function QuotationDocument({
             <p className="mb-2 text-[0.9rem] font-bold text-[#1F3A5F]">Terms</p>
             <ol className="list-decimal space-y-1 pl-5 text-[0.78rem] text-[#6b7280]">
               <li>
-                All prices are {term} {place}, in USD, per piece.
+                All prices are {term} {place}, in {currency}, per piece.
               </li>
               <li>Valid for {validDays} {validDays === 1 ? "day" : "days"} from the date above.</li>
               <li>Prices are based on the current fabric rate and may change before order confirmation.</li>

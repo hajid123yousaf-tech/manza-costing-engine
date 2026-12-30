@@ -5,14 +5,16 @@ import { Plus, Printer, X } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { todayIso } from "@/lib/attendanceSalary";
 import { Button, Card, Field } from "@/components/ui";
-import { PRICE_TERMS, QuotationDocument, toNum, usdText, type PriceTerm } from "@/components/QuotationDocument";
+import { PRICE_TERMS, QuotationDocument, priceText, toNum, type PriceTerm } from "@/components/QuotationDocument";
+
+const CURRENCIES = ["USD", "EUR", "GBP", "PKR", "AED", "Other"];
 
 interface ManualRow {
   id: number;
   item: string;
   size: string;
   fabric: string;
-  /** Typed price per piece in USD, before freight and insurance. */
+  /** Typed price per piece in the chosen currency, before freight and insurance. */
   price: string;
 }
 
@@ -30,6 +32,8 @@ export default function ManualQuotationPage() {
   const [daysText, setDaysText] = useState("15");
   const [term, setTerm] = useState<PriceTerm>("FOB");
   const [port, setPort] = useState("");
+  const [currencyChoice, setCurrencyChoice] = useState("USD");
+  const [otherCurrency, setOtherCurrency] = useState("");
   const [freight, setFreight] = useState("0");
   const [insurance, setInsurance] = useState("0");
   const [rows, setRows] = useState<ManualRow[]>([emptyRow(1)]);
@@ -37,6 +41,7 @@ export default function ManualQuotationPage() {
   if (role !== "owner") return null;
 
   const usesFreight = term !== "FOB";
+  const currency = currencyChoice === "Other" ? otherCurrency.trim() || "currency" : currencyChoice;
   const extra = (usesFreight ? toNum(freight) : 0) + (term === "CIF" ? toNum(insurance) : 0);
   const validDays = Math.max(0, Math.trunc(toNum(daysText)));
   // A cleared date box falls back to today.
@@ -90,6 +95,29 @@ export default function ManualQuotationPage() {
               </select>
             </Field>
           </div>
+          <div className="w-[9rem]">
+            <Field label="Currency">
+              <select className="field" value={currencyChoice} onChange={(e) => setCurrencyChoice(e.target.value)}>
+                {CURRENCIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </div>
+          {currencyChoice === "Other" ? (
+            <div className="w-[11rem]">
+              <Field label="Other currency">
+                <input
+                  className="field"
+                  value={otherCurrency}
+                  onChange={(e) => setOtherCurrency(e.target.value)}
+                  placeholder="e.g. CAD"
+                />
+              </Field>
+            </div>
+          ) : null}
           {usesFreight ? (
             <>
               <div className="w-[14rem]">
@@ -98,7 +126,7 @@ export default function ManualQuotationPage() {
                 </Field>
               </div>
               <div className="w-[12rem]">
-                <Field label="Freight per piece (USD)">
+                <Field label={`Freight per piece (${currency})`}>
                   <input type="number" step="0.001" className="field" value={freight} onChange={(e) => setFreight(e.target.value)} />
                 </Field>
               </div>
@@ -106,7 +134,7 @@ export default function ManualQuotationPage() {
           ) : null}
           {term === "CIF" ? (
             <div className="w-[12rem]">
-              <Field label="Insurance per piece (USD)">
+              <Field label={`Insurance per piece (${currency})`}>
                 <input type="number" step="0.001" className="field" value={insurance} onChange={(e) => setInsurance(e.target.value)} />
               </Field>
             </div>
@@ -121,7 +149,7 @@ export default function ManualQuotationPage() {
                 <th className="p-1 font-medium">Item</th>
                 <th className="p-1 font-medium">Size</th>
                 <th className="p-1 font-medium">Fabric</th>
-                <th className="w-[10rem] p-1 font-medium">Price (USD per piece)</th>
+                <th className="w-[10rem] p-1 font-medium">Price ({currency} per piece)</th>
                 <th className="w-10 p-1" />
               </tr>
             </thead>
@@ -174,6 +202,7 @@ export default function ManualQuotationPage() {
         validDays={validDays}
         term={term}
         port={port}
+        currency={currency}
         customer={
           <>
             <p className="py-1.5 text-[0.95rem]">{customer}</p>
@@ -188,7 +217,7 @@ export default function ManualQuotationPage() {
             <td className="px-3 py-2.5">{r.size}</td>
             <td className="px-3 py-2.5">{r.fabric}</td>
             <td className="whitespace-nowrap px-3 py-2.5 text-right font-bold text-[#1F3A5F]">
-              {r.price.trim() === "" ? "" : usdText(toNum(r.price) + extra)}
+              {r.price.trim() === "" ? "" : priceText(toNum(r.price) + extra, currency)}
             </td>
           </tr>
         ))}
