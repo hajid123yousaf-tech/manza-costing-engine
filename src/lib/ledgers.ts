@@ -304,6 +304,13 @@ export function voucherParticulars(
   return v.description ? `${base} — ${v.description}` : base;
 }
 
+/** Opens the voucher form for this voucher; `back` is where Save / Cancel return to. */
+export function voucherEditHref(id: string, back?: string): string {
+  const q = new URLSearchParams({ edit: id });
+  if (back) q.set("back", back);
+  return `/ledgers/vouchers?${q.toString()}`;
+}
+
 /* ---------- Generic ledger builder ---------- */
 
 export interface LedgerEntry {
@@ -317,6 +324,8 @@ export interface LedgerEntry {
   /** Optional PKR equivalent (supplier ledger). */
   pkr?: number;
   sortKey: string;
+  /** Where to go to edit the source entry (screen only). */
+  editHref?: string;
 }
 
 export interface LedgerLine extends LedgerEntry {
@@ -378,6 +387,7 @@ function entryFrom(v: LedgerVoucher, particulars: string, debit: number, credit:
     reference: v.reference_no ?? "",
     debit,
     credit,
+    editHref: voucherEditHref(v.id),
     pkr,
     sortKey: `${v.created_at}|${v.voucher_no ?? ""}`,
   };
@@ -630,6 +640,8 @@ export interface ReportRow {
   /** "total" rows are bold; "void" rows are struck through. */
   kind?: "normal" | "total" | "void";
   href?: string;
+  /** Screen-only edit link, shown as a pencil at the end of the row. */
+  editHref?: string;
 }
 
 export interface ReportTable {
@@ -671,6 +683,7 @@ export function ledgerTable(
         l.credit ? l.credit : null,
         fmtBal(l.balance),
       ],
+      editHref: l.editHref,
     });
   }
   rows.push({

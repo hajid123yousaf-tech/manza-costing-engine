@@ -84,6 +84,15 @@ export default function SalaryPage() {
   const [dirty, setDirty] = useState(false);
   const [confirmingFinalize, setConfirmingFinalize] = useState(false);
   const [policy, setPolicy] = useState<CompanyPolicy>(DEFAULT_COMPANY_POLICY);
+  const [confirmingReopen, setConfirmingReopen] = useState(false);
+
+  // ?month=YYYY-MM — opened from a salary row's pencil in an employee ledger.
+  useEffect(() => {
+    void (async () => {
+      const m = new URLSearchParams(window.location.search).get("month");
+      if (m && /^\d{4}-\d{2}$/.test(m)) setMonthInput(m);
+    })();
+  }, []);
 
   useEffect(() => {
     void (async () => {
@@ -101,6 +110,7 @@ export default function SalaryPage() {
     setSuccess(null);
     setDirty(false);
     setConfirmingFinalize(false);
+    setConfirmingReopen(false);
 
     const { end: periodEnd } = monthRange(forPeriod);
     const [empRes, periodRes, txnRes] = await Promise.all([
@@ -451,6 +461,41 @@ export default function SalaryPage() {
     await load(periodDate);
   }
 
+  /**
+   * Unlocks a finalized month so every figure can be changed again. The advance
+   * deductions that finalizing logged for this month are removed; finalizing
+   * again logs them afresh from the (possibly edited) lines.
+   */
+  async function reopen() {
+    if (!period || !finalized) return;
+    if (!confirmingReopen) {
+      setConfirmingReopen(true);
+      return;
+    }
+    setConfirmingReopen(false);
+    setBusy(true);
+    setError(null);
+    setSuccess(null);
+    const { error: delError } = await supabase
+      .from("advance_transactions")
+      .delete()
+      .eq("type", "repaid")
+      .eq("notes", `Salary deduction — ${monthLabel(periodDate)}`);
+    if (delError) {
+      setError(delError.message);
+      setBusy(false);
+      return;
+    }
+    const { error: upError } = await supabase.from("salary_periods").update({ status: "draft" }).eq("id", period.id);
+    setBusy(false);
+    if (upError) {
+      setError(upError.message);
+      return;
+    }
+    await load(periodDate);
+    setSuccess(`Salary for ${monthLabel(periodDate)} reopened — edit the lines, then finalize again.`);
+  }
+
   return (
     <>
       <div className="print:hidden">
@@ -534,7 +579,23 @@ export default function SalaryPage() {
                   </Button>
                 )}
               </>
-            ) : null}
+            ) : confirmingReopen ? (
+              <>
+                <span className="text-[0.85rem] text-ink-soft">
+                  Unlocks this month and removes its logged advance deductions until you finalize again — sure?
+                </span>
+                <Button disabled={busy} onClick={() => setConfirmingReopen(false)}>
+                  Cancel
+                </Button>
+                <Button variant="danger" disabled={busy} onClick={reopen}>
+                  {busy ? "Reopening…" : "Confirm reopen"}
+                </Button>
+              </>
+            ) : (
+              <Button disabled={busy} onClick={reopen}>
+                Reopen to edit
+              </Button>
+            )}
           </div>
 
           <Card className="overflow-hidden">

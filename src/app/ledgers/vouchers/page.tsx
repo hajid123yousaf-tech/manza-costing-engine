@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { History, Pencil, X } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { History, Pencil, RotateCcw, X } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { useLedgerData, type LedgerData } from "@/lib/ledgersData";
 import { downloadReportExcel } from "@/lib/ledgersExcel";
@@ -38,7 +39,7 @@ import {
   SuccessNote,
   cn,
 } from "@/components/ui";
-import { ExportButtons, PeriodFilter, PrintReport } from "@/components/ledgers/LedgerUI";
+import { ExportButtons, PeriodFilter, PrintReport, safeBack } from "@/components/ledgers/LedgerUI";
 
 /* ---------- Form model ---------- */
 
@@ -169,8 +170,45 @@ export default function VouchersPage() {
   const [historyFor, setHistoryFor] = useState<LedgerVoucher | null>(null);
   const [voidingId, setVoidingId] = useState<string | null>(null);
   const [voidReason, setVoidReason] = useState("");
-
+  const router = useRouter();
   const [period, setPeriod] = useState<Period>(periodFor("this_month"));
+  /** Set when the form was opened from a ledger's edit link: Save / Cancel return there. */
+  const [backTo, setBackTo] = useState<string | null>(null);
+  const [deepLinkDone, setDeepLinkDone] = useState(false);
+
+  // ?edit=<voucher id>&back=<path> — opened from the pencil on any ledger row.
+  // Read directly rather than via useSearchParams so the page needs no Suspense boundary.
+  useEffect(() => {
+    if (!data || deepLinkDone) return;
+    const q = new URLSearchParams(window.location.search);
+    const id = q.get("edit");
+    const v = id ? data.vouchers.find((x) => x.id === id) : null;
+    void (async () => {
+      setDeepLinkDone(true);
+      if (!id) return;
+      if (!v) {
+        setError("That voucher was not found.");
+        return;
+      }
+      setBackTo(safeBack(q.get("back")));
+      setPeriod(periodFor("all"));
+      if (v.status === "void") {
+        setNotice(`Voucher ${v.voucher_no ?? ""} is void. Restore it first to edit it.`);
+        return;
+      }
+      setForm(formFromVoucher(v));
+    })();
+  }, [data, deepLinkDone, setError]);
+
+  function closeForm() {
+    setForm(null);
+    if (backTo) {
+      const to = backTo;
+      setBackTo(null);
+      router.push(to);
+    }
+  }
+
   const [typeFilter, setTypeFilter] = useState<VoucherType | "all">("all");
   const [supplierFilter, setSupplierFilter] = useState("all");
   const [modeFilter, setModeFilter] = useState<PaymentMode | "all">("all");
@@ -264,8 +302,8 @@ export default function VouchersPage() {
     }
     const no = (res.data as { voucher_no: string | null } | null)?.voucher_no ?? "";
     setNotice(form.id ? `Voucher ${no} updated.` : `Voucher saved as ${no}.`);
-    setForm(null);
     await reload();
+    closeForm();
   }
 
   async function confirmVoid(v: LedgerVoucher) {
@@ -286,6 +324,20 @@ export default function VouchersPage() {
     setVoidingId(null);
     setVoidReason("");
     setNotice(`Voucher ${v.voucher_no ?? ""} voided.`);
+    await reload();
+  }
+
+  async function restore(v: LedgerVoucher) {
+    setError(null);
+    const { error: err } = await supabase
+      .from("ledger_vouchers")
+      .update({ status: "posted", void_reason: null, voided_at: null })
+      .eq("id", v.id);
+    if (err) {
+      setError(err.message);
+      return;
+    }
+    setNotice(`Voucher ${v.voucher_no ?? ""} restored.`);
     await reload();
   }
 
@@ -323,7 +375,7 @@ export default function VouchersPage() {
                 L={L}
                 saving={saving}
                 onSave={save}
-                onCancel={() => setForm(null)}
+                onCancel={closeForm}
               />
             ) : null}
 
@@ -472,7 +524,11 @@ export default function VouchersPage() {
                                       Void
                                     </Button>
                                   </>
-                                ) : null}
+) : (
+                                  <Button variant="ghost" className="px-2.5" title="Restore (un-void)" onClick={() => restore(v)}>
+                                    <RotateCcw size={15} />
+                                  </Button>
+                                )}
                                 <Button variant="ghost" className="px-2.5" title="History" onClick={() => setHistoryFor(v)}>
                                   <History size={15} />
                                 </Button>

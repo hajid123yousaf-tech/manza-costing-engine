@@ -1,6 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { Pencil } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { advanceBalance, dateLabel, todayIso } from "@/lib/attendanceSalary";
 import { downloadAdvancesExcel } from "@/lib/attendanceSalaryExcel";
@@ -15,6 +17,7 @@ import {
   Pill,
   SectionHeading,
   Spinner,
+  SuccessNote,
   cn,
 } from "@/components/ui";
 
@@ -38,6 +41,14 @@ export default function AdvancesPage() {
   const [filter, setFilter] = useState<string>("all");
   const [form, setForm] = useState<NewTxn>(blankTxn(""));
   const [submitting, setSubmitting] = useState(false);
+  /** Set while editing an existing transaction instead of logging a new one. */
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [backTo, setBackTo] = useState<string | null>(null);
+  const deepLinked = useRef(false);
+  const formRef = useRef<HTMLDivElement>(null);
+  const router = useRouter();
 
   const load = useCallback(async () => {
     const [empRes, txnRes] = await Promise.all([
@@ -65,6 +76,64 @@ export default function AdvancesPage() {
       await load();
     })();
   }, [load]);
+
+  function startEdit(t: AdvanceTransaction) {
+    setEditingId(t.id);
+    setConfirmDelete(false);
+    setNotice(null);
+    setError(null);
+    setForm({ employee_id: t.employee_id, date: t.date, type: t.type, amount: Number(t.amount), notes: t.notes ?? "" });
+    formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  // ?edit=<transaction id>&back=<path> — opened from the pencil on an employee ledger row.
+  useEffect(() => {
+    if (loading || deepLinked.current) return;
+    deepLinked.current = true;
+    const q = new URLSearchParams(window.location.search);
+    const id = q.get("edit");
+    const back = q.get("back");
+    const t = id ? transactions.find((x) => x.id === id) : null;
+    void (async () => {
+      if (!id) return;
+      if (!t) {
+        setError("That advance transaction was not found.");
+        return;
+      }
+      setBackTo(back && back.startsWith("/") && !back.startsWith("//") ? back : null);
+      startEdit(t);
+    })();
+  }, [loading, transactions]);
+
+  function stopEdit() {
+    setEditingId(null);
+    setConfirmDelete(false);
+    setForm((f) => ({ ...blankTxn(f.employee_id), date: f.date }));
+    if (backTo) {
+      const to = backTo;
+      setBackTo(null);
+      router.push(to);
+    }
+  }
+
+  async function removeTxn() {
+    if (!editingId) return;
+    if (!confirmDelete) {
+      setConfirmDelete(true);
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
+    const { error } = await supabase.from("advance_transactions").delete().eq("id", editingId);
+    setSubmitting(false);
+    if (error) {
+      setError(error.message);
+      return;
+    }
+    setNotice("Transaction deleted.");
+    await load();
+    stopEdit();
+  }
 
   const balances = useMemo(() => {
     const byEmployee = new Map<string, AdvanceTransaction[]>();
@@ -110,20 +179,29 @@ export default function AdvancesPage() {
     }
     setSubmitting(true);
     setError(null);
-    const { error } = await supabase.from("advance_transactions").insert({
+    setNotice(null);
+    const row = {
       employee_id: form.employee_id,
       date: form.date,
       type: form.type,
       amount: form.amount,
       notes: form.notes.trim() || null,
-    });
+    };
+    const { error } = editingId
+      ? await supabase.from("advance_transactions").update(row).eq("id", editingId)
+      : await supabase.from("advance_transactions").insert(row);
     setSubmitting(false);
     if (error) {
       setError(error.message);
       return;
     }
-    setForm((f) => ({ ...blankTxn(f.employee_id), date: f.date }));
     await load();
+    if (editingId) {
+      setNotice("Transaction updated.");
+      stopEdit();
+    } else {
+      setForm((f) => ({ ...blankTxn(f.employee_id), date: f.date }));
+    }
   }
 
   return (
@@ -164,13 +242,22 @@ export default function AdvancesPage() {
       </PageHeader>
 
       {error ? <ErrorNote message={error} /> : null}
+      {notice ? <SuccessNote message={notice} /> : null}
 
       {loading ? (
         <Spinner label="Loading advances…" />
       ) : (
         <>
-          <Card className="mb-6 p-6">
-            <SectionHeading title="Log a transaction" />
+          <div ref={formRef} className="scroll-mt-6" />
+          <Card className={cn("mb-6 p-6", editingId && "ring-2 ring-lime")}>
+            <SectionHeading
+              title={editingId ? "Edit transaction" : "Log a transaction"}
+              description={
+                editingId
+                  ? "Changes flow into the employee ledger and the advance balance. Salary-deduction rows were created when a salary month was finalized."
+                  : undefined
+              }
+            />
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
               <Field label="Employee">
                 <select
@@ -232,9 +319,19 @@ export default function AdvancesPage() {
                 />
               </Field>
             </div>
-            <div className="mt-5 flex justify-end">
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              {editingId ? (
+                <>
+                  <Button variant="danger" disabled={submitting} onClick={removeTxn}>
+                    {confirmDelete ? "Click again to delete" : "Delete"}
+                  </Button>
+                  <Button variant="ghost" disabled={submitting} onClick={stopEdit}>
+                    Cancel
+                  </Button>
+                </>
+              ) : null}
               <Button variant="primary" disabled={submitting} onClick={submit}>
-                {submitting ? "Saving…" : "Log transaction"}
+                {submitting ? "Saving…" : editingId ? "Save changes" : "Log transaction"}
               </Button>
             </div>
           </Card>
@@ -308,6 +405,7 @@ export default function AdvancesPage() {
                     <th className="px-4 py-3 font-medium">Type</th>
                     <th className="px-4 py-3 text-right font-medium">Amount</th>
                     <th className="px-4 py-3 font-medium">Notes</th>
+                    <th className="w-12 px-2 py-3" aria-label="Edit" />
                   </tr>
                 </thead>
                 <tbody>
@@ -324,11 +422,16 @@ export default function AdvancesPage() {
                         {formatMoney(Number(t.amount), "PKR")}
                       </td>
                       <td className="px-4 py-2 text-ink-soft">{t.notes || "—"}</td>
+                      <td className="px-2 py-1.5 text-right">
+                        <Button variant="ghost" className="px-2.5" title="Edit" onClick={() => startEdit(t)}>
+                          <Pencil size={15} />
+                        </Button>
+                      </td>
                     </tr>
                   ))}
                   {filteredTransactions.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="px-4 py-8 text-center text-[0.9rem] text-ink-soft">
+                      <td colSpan={6} className="px-4 py-8 text-center text-[0.9rem] text-ink-soft">
                         No transactions yet.
                       </td>
                     </tr>

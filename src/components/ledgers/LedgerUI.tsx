@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import { Download, Printer } from "lucide-react";
+import { Download, Pencil, Printer } from "lucide-react";
 import { Button, Card, cn } from "@/components/ui";
 import {
   fmtAmt,
@@ -179,6 +179,22 @@ export function usePrintMode<T extends string>(initial: T) {
 
 /* ---------- Report table (screen) ---------- */
 
+/** Current path + query, so an edit page can send the user back here afterwards. */
+function useHere(): string {
+  const pathname = usePathname();
+  const [here, setHere] = useState("");
+  useEffect(() => {
+    const id = window.setTimeout(() => setHere(window.location.pathname + window.location.search), 0);
+    return () => window.clearTimeout(id);
+  }, [pathname]);
+  return here;
+}
+
+/** Only follow same-site relative paths from a ?back= parameter. */
+export function safeBack(raw: string | null): string | null {
+  return raw && raw.startsWith("/") && !raw.startsWith("//") ? raw : null;
+}
+
 export function cellText(c: Cell): string {
   if (c === null || c === undefined) return "";
   return typeof c === "number" ? fmtAmt(c) : c;
@@ -194,6 +210,10 @@ export function ReportTableView({
   className?: string;
 }) {
   const entryRows = table.rows.filter((r) => r.kind !== "total").length;
+  const editable = table.rows.some((r) => r.editHref);
+  const back = useHere();
+  const withBack = (href: string) =>
+    back && !href.includes("back=") ? `${href}${href.includes("?") ? "&" : "?"}back=${encodeURIComponent(back)}` : href;
   return (
     <Card className={cn("overflow-hidden", className)}>
       {table.title ? (
@@ -211,6 +231,7 @@ export function ReportTableView({
                   {h}
                 </th>
               ))}
+              {editable ? <th className="w-10 px-2 py-3" aria-label="Edit" /> : null}
             </tr>
           </thead>
           <tbody>
@@ -245,11 +266,25 @@ export function ReportTableView({
                     )}
                   </td>
                 ))}
+                {editable ? (
+                  <td className="px-2 py-1.5 text-right">
+                    {row.editHref ? (
+                      <Link
+                        href={withBack(row.editHref)}
+                        title="Edit this entry"
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-full text-ink-soft no-underline hover:bg-canvas hover:text-ink"
+                        style={{ textDecoration: "none" }}
+                      >
+                        <Pencil size={14} />
+                      </Link>
+                    ) : null}
+                  </td>
+                ) : null}
               </tr>
             ))}
             {entryRows === 0 && !table.rows.some((r) => r.kind === "total") ? (
               <tr>
-                <td colSpan={table.headers.length} className="px-4 py-8 text-center text-[0.9rem] text-ink-soft">
+                <td colSpan={table.headers.length + (editable ? 1 : 0)} className="px-4 py-8 text-center text-[0.9rem] text-ink-soft">
                   {emptyText}
                 </td>
               </tr>
