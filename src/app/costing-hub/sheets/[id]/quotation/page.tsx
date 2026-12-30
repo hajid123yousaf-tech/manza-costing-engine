@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Image from "next/image";
 import { useParams } from "next/navigation";
 import { Printer, X } from "lucide-react";
 import { supabase } from "@/lib/supabase";
@@ -9,6 +8,17 @@ import { useAuth } from "@/lib/auth";
 import { computeSizeCost, rateForCurrency, sumRates, type CalcItem, type FabricCategoryCost } from "@/lib/costing";
 import type { FabricType, Size } from "@/lib/types";
 import { Button, ButtonLink, Card, ErrorNote, Field, Spinner } from "@/components/ui";
+import {
+  ORIGIN_PORT,
+  PRICE_TERMS,
+  QuotationDocument,
+  toNum,
+  usdDigits,
+  usdText,
+  type PriceTerm,
+} from "@/components/QuotationDocument";
+
+const VALID_DAYS = 15;
 
 interface QuoteRow {
   sizeId: string;
@@ -27,23 +37,6 @@ interface QuoteProduct {
   freight: string;
   insurance: string;
 }
-
-type PriceTerm = "FOB" | "CNF" | "CIF";
-const PRICE_TERMS: PriceTerm[] = ["FOB", "CNF", "CIF"];
-const ORIGIN_PORT = "Karachi";
-
-const longDate = (d: Date) => d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
-const toNum = (s: string) => (Number.isFinite(Number(s)) ? Number(s) : 0);
-
-/** Two decimals, or three when the price has a third decimal. */
-function usdFormat(n: number, grouping: boolean): string {
-  const r3 = Math.round(n * 1000) / 1000;
-  const decimals = Math.abs(r3 * 100 - Math.round(r3 * 100)) > 1e-6 ? 3 : 2;
-  return r3.toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals, useGrouping: grouping });
-}
-/** Plain number for the price input. */
-const usdDigits = (n: number) => usdFormat(n, false);
-const usdText = (n: number) => `USD ${usdFormat(n, true)}`;
 
 /**
  * Loads one saved cost sheet's sizes and final per-size price in USD, with the
@@ -133,7 +126,7 @@ export default function QuotationPage() {
   const [term, setTerm] = useState<PriceTerm>("FOB");
   const [port, setPort] = useState("");
   const [today] = useState(() => new Date());
-  const validUntil = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 15);
+  const validUntil = new Date(today.getFullYear(), today.getMonth(), today.getDate() + VALID_DAYS);
 
   useEffect(() => {
     if (role !== "owner") return;
@@ -184,7 +177,6 @@ export default function QuotationPage() {
   if (role !== "owner") return null;
 
   const usesFreight = term !== "FOB";
-  const place = term === "FOB" ? ORIGIN_PORT : port.trim() || "destination port";
   const rowKey = (p: QuoteProduct, r: QuoteRow) => `${p.sheetId}:${r.sizeId}`;
   /** Sheet price + freight (CNF, CIF) + insurance (CIF). */
   const calcPrice = (p: QuoteProduct, r: QuoteRow) =>
@@ -312,109 +304,68 @@ export default function QuotationPage() {
       {!products ? (
         error ? null : <Spinner label="Loading quotation…" />
       ) : (
-        <div className="overflow-x-auto print:overflow-visible">
-          <article className="quotation mx-auto flex min-h-[297mm] w-[210mm] flex-col bg-white text-[#1f2937] shadow-sm">
-            <header className="flex items-center justify-between bg-[#1F3A5F] px-[20mm] py-[9mm]">
-              <Image src="/manza-logo-white.png" alt="Manza Textile Mills" width={180} height={54} unoptimized className="h-[54px] w-auto" />
-              <div className="text-right text-white">
-                <p className="text-[1.9rem] font-bold leading-none tracking-wide">QUOTATION</p>
-                <p className="mt-2 text-[0.8rem]">Date: {longDate(today)}</p>
-              </div>
-            </header>
-
-            <div className="flex-1 px-[20mm] py-[10mm]">
-              <div className="mb-8 flex items-start justify-between gap-8">
-                <div className="flex-1">
-                  <p className="mb-1.5 text-[0.9rem] font-bold text-[#1F3A5F]">Prepared for</p>
+        <QuotationDocument
+          date={today}
+          validUntil={validUntil}
+          validDays={VALID_DAYS}
+          term={term}
+          port={port}
+          customer={
+            <>
+              <input
+                className="w-full max-w-[90mm] rounded border border-[#cbd5e1] px-2 py-1.5 text-[0.95rem] print:hidden"
+                placeholder="Customer name"
+                value={customer}
+                onChange={(e) => setCustomer(e.target.value)}
+              />
+              <p className="hidden py-1.5 text-[0.95rem] print:block">{customer}</p>
+            </>
+          }
+        >
+          {lines.map(({ p, r, key }, i) => {
+            const typed = priceText[key];
+            const calc = usdDigits(calcPrice(p, r));
+            // Print shows the typed value; a typed number is formatted like the calculated one.
+            const shown = typed ?? calc;
+            const printed = shown.trim() !== "" && Number.isFinite(Number(shown)) ? usdText(Number(shown)) : `USD ${shown}`;
+            return (
+              <tr key={key} className={i % 2 === 1 ? "bg-[#EEF2F8]" : "bg-white"}>
+                <td className="px-3 py-2.5">{i + 1}</td>
+                <td className="px-3 py-2.5">{p.item}</td>
+                <td className="px-3 py-2.5">{r.size}</td>
+                <td className="px-3 py-1.5">
                   <input
-                    className="w-full max-w-[90mm] rounded border border-[#cbd5e1] px-2 py-1.5 text-[0.95rem] print:hidden"
-                    placeholder="Customer name"
-                    value={customer}
-                    onChange={(e) => setCustomer(e.target.value)}
+                    className="w-full rounded border border-[#cbd5e1] bg-transparent px-2 py-1 print:hidden"
+                    value={fabricText[key] ?? ""}
+                    onChange={(e) => setFabricText((f) => ({ ...f, [key]: e.target.value }))}
+                    aria-label={`Fabric for ${p.item} ${r.size}`}
                   />
-                  <p className="hidden py-1.5 text-[0.95rem] print:block">{customer}</p>
-                </div>
-                <div className="text-right">
-                  <p className="mb-1.5 text-[0.9rem] font-bold text-[#1F3A5F]">Valid until</p>
-                  <p className="py-1.5 text-[0.95rem]">{longDate(validUntil)}</p>
-                </div>
-              </div>
-
-              <table className="w-full border-collapse border-b-2 border-[#1F3A5F] text-[0.88rem]">
-                <thead>
-                  <tr className="bg-[#1F3A5F] text-left font-bold text-white">
-                    <th className="px-3 py-2.5">No.</th>
-                    <th className="px-3 py-2.5">Item</th>
-                    <th className="px-3 py-2.5">Size</th>
-                    <th className="px-3 py-2.5">Fabric</th>
-                    <th className="px-3 py-2.5 text-right">{term} price (USD / pc)</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {lines.map(({ p, r, key }, i) => {
-                    const typed = priceText[key];
-                    const calc = usdDigits(calcPrice(p, r));
-                    // Print shows the typed value; a typed number is formatted like the calculated one.
-                    const shown = typed ?? calc;
-                    const printed = shown.trim() !== "" && Number.isFinite(Number(shown)) ? usdText(Number(shown)) : `USD ${shown}`;
-                    return (
-                      <tr key={key} className={i % 2 === 1 ? "bg-[#EEF2F8]" : "bg-white"}>
-                        <td className="px-3 py-2.5">{i + 1}</td>
-                        <td className="px-3 py-2.5">{p.item}</td>
-                        <td className="px-3 py-2.5">{r.size}</td>
-                        <td className="px-3 py-1.5">
-                          <input
-                            className="w-full rounded border border-[#cbd5e1] bg-transparent px-2 py-1 print:hidden"
-                            value={fabricText[key] ?? ""}
-                            onChange={(e) => setFabricText((f) => ({ ...f, [key]: e.target.value }))}
-                            aria-label={`Fabric for ${p.item} ${r.size}`}
-                          />
-                          <span className="hidden py-1 print:inline">{fabricText[key] ?? ""}</span>
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-1.5 text-right font-bold text-[#1F3A5F]">
-                          <span className="inline-flex items-center gap-1 print:hidden">
-                            USD
-                            <input
-                              inputMode="decimal"
-                              className="w-[6.5rem] rounded border border-[#cbd5e1] bg-transparent px-2 py-1 text-right font-bold"
-                              value={typed ?? calc}
-                              onChange={(e) => setPriceText((t) => ({ ...t, [key]: e.target.value }))}
-                              aria-label={`Price for ${p.item} ${r.size}`}
-                            />
-                          </span>
-                          <span className="hidden print:inline">{printed}</span>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                  {lines.length === 0 ? (
-                    <tr>
-                      <td colSpan={5} className="px-3 py-6 text-center text-[#6b7280]">
-                        This cost sheet has no active sizes.
-                      </td>
-                    </tr>
-                  ) : null}
-                </tbody>
-              </table>
-
-              <div className="mt-10">
-                <p className="mb-2 text-[0.9rem] font-bold text-[#1F3A5F]">Terms</p>
-                <ol className="list-decimal space-y-1 pl-5 text-[0.78rem] text-[#6b7280]">
-                  <li>
-                    All prices are {term} {place}, in USD, per piece.
-                  </li>
-                  <li>Valid for 15 days from the date above.</li>
-                  <li>Prices are based on the current fabric rate and may change before order confirmation.</li>
-                  <li>Order quantity, payment terms and delivery time are agreed at order confirmation.</li>
-                </ol>
-              </div>
-            </div>
-
-            <footer className="bg-[#1F3A5F] px-[10mm] py-[5mm] text-center text-[0.7rem] text-white">
-              Manza Textile Mills | 67-Sadhar, 15 KM Jhang Road, Faisalabad | Manzadocs@gmail.com | +92-41-2518216
-            </footer>
-          </article>
-        </div>
+                  <span className="hidden py-1 print:inline">{fabricText[key] ?? ""}</span>
+                </td>
+                <td className="whitespace-nowrap px-3 py-1.5 text-right font-bold text-[#1F3A5F]">
+                  <span className="inline-flex items-center gap-1 print:hidden">
+                    USD
+                    <input
+                      inputMode="decimal"
+                      className="w-[6.5rem] rounded border border-[#cbd5e1] bg-transparent px-2 py-1 text-right font-bold"
+                      value={typed ?? calc}
+                      onChange={(e) => setPriceText((t) => ({ ...t, [key]: e.target.value }))}
+                      aria-label={`Price for ${p.item} ${r.size}`}
+                    />
+                  </span>
+                  <span className="hidden print:inline">{printed}</span>
+                </td>
+              </tr>
+            );
+          })}
+          {lines.length === 0 ? (
+            <tr>
+              <td colSpan={5} className="px-3 py-6 text-center text-[#6b7280]">
+                This cost sheet has no active sizes.
+              </td>
+            </tr>
+          ) : null}
+        </QuotationDocument>
       )}
     </>
   );

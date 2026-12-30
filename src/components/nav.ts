@@ -1,4 +1,4 @@
-import { BookOpen, CalendarCheck, FlaskConical, LayoutDashboard, UserCog, Users, type LucideIcon } from "lucide-react";
+import { BookOpen, CalendarCheck, FileText, FlaskConical, LayoutDashboard, UserCog, Users, type LucideIcon } from "lucide-react";
 import { STAFF_HOME, type Role } from "@/lib/auth";
 
 export interface NavItem {
@@ -41,6 +41,15 @@ export const NAV: NavItem[] = [
   },
 ];
 
+/** Owner-only manual quotation. */
+const QUOTATION_ITEM: NavItem = {
+  href: "/quotation",
+  label: "Quotation",
+  shortLabel: "Quotation",
+  icon: FileText,
+  match: (p) => p === "/quotation" || p.startsWith("/quotation/"),
+};
+
 /** Owner-only user management. */
 const USERS_ITEM: NavItem = {
   href: "/users",
@@ -61,7 +70,7 @@ const STAFF_ITEM: NavItem = {
 
 /** Menu items a role may see. */
 export function navFor(role: Role | null): NavItem[] {
-  if (role === "owner") return [...NAV, USERS_ITEM];
+  if (role === "owner") return [...NAV, QUOTATION_ITEM, USERS_ITEM];
   if (role === "payroll") return NAV.filter((item) => item.href === "/attendance-salary");
   if (role === "staff") return [STAFF_ITEM];
   return [];
