@@ -98,6 +98,8 @@ export default function SuppliersPage() {
       .filter((s) => !q || s.name.toLowerCase().includes(q) || (s.category ?? "").toLowerCase().includes(q))
       .map((s) => ({ s, ...supplierBalance(s, data.vouchers, L) }));
   }, [data, L, showInactive, search]);
+  /** The PKR equivalent only says something for foreign-currency suppliers. */
+  const hasForeign = rows.some(({ s }) => s.currency !== "PKR");
 
   const ageing = useMemo(() => {
     if (!data || !L) return null;
@@ -308,36 +310,38 @@ export default function SuppliersPage() {
                 <table className="w-full text-left text-[0.9rem]">
                   <thead>
                     <tr className="border-b border-hairline text-[0.78rem] font-medium text-ink-soft">
-                      <th className="px-4 py-3 font-medium">Supplier</th>
-                      <th className="px-4 py-3 font-medium">Category</th>
-                      <th className="px-4 py-3 font-medium">Phone</th>
-                      <th className="px-4 py-3 text-right font-medium">Balance</th>
-                      <th className="px-4 py-3 text-right font-medium">PKR equiv.</th>
-                      <th className="px-4 py-3 font-medium">Status</th>
-                      <th className="px-4 py-3 font-medium" />
+                      <th className="px-2.5 py-3 font-medium">Supplier</th>
+                      <th className="px-2.5 py-3 font-medium">Category</th>
+                      <th className="px-2.5 py-3 font-medium">Phone</th>
+                      <th className="px-2.5 py-3 text-right font-medium">Balance</th>
+                      {hasForeign ? <th className="whitespace-nowrap px-2.5 py-3 text-right font-medium">PKR equiv.</th> : null}
+                      <th className="px-2.5 py-3 font-medium">Status</th>
+                      <th className="px-2.5 py-3 font-medium" />
                     </tr>
                   </thead>
                   <tbody>
                     {rows.map(({ s, balance, pkr }) => (
                       <tr key={s.id} className="border-b border-hairline last:border-0">
-                        <td className="px-4 py-2.5">
+                        <td className="px-2.5 py-2.5">
                           <Link href={`/ledgers/suppliers/${s.id}`} className={cn("font-medium text-ink hover:underline", !s.is_active && "opacity-55")}>
                             {s.name}
                           </Link>
                           {s.contact_person ? <span className="block text-[0.78rem] text-ink-soft">{s.contact_person}</span> : null}
                         </td>
-                        <td className="px-4 py-2.5 text-ink-soft">{s.category || "—"}</td>
-                        <td className="whitespace-nowrap px-4 py-2.5 text-ink-soft">{s.phone || "—"}</td>
-                        <td className="whitespace-nowrap px-4 py-2.5 text-right tabular-nums font-semibold text-ink">
+                        <td className="px-2.5 py-2.5 text-ink-soft">{s.category || "—"}</td>
+                        <td className="whitespace-nowrap px-2.5 py-2.5 text-ink-soft">{s.phone || "—"}</td>
+                        <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums font-semibold text-ink">
                           {s.currency} {fmtBal(balance)}
                         </td>
-                        <td className="whitespace-nowrap px-4 py-2.5 text-right tabular-nums text-ink-soft">
-                          {s.currency === "PKR" ? "—" : fmtBal(pkr)}
-                        </td>
-                        <td className="px-4 py-2.5">
+                        {hasForeign ? (
+                          <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums text-ink-soft">
+                            {s.currency === "PKR" ? "—" : fmtBal(pkr)}
+                          </td>
+                        ) : null}
+                        <td className="px-2.5 py-2.5">
                           <Pill tone={s.is_active ? "mint" : "neutral"}>{s.is_active ? "Active" : "Inactive"}</Pill>
                         </td>
-                        <td className="px-4 py-2.5">
+                        <td className="px-2.5 py-2.5">
                           <div className="flex justify-end gap-1">
                             <Button
                               variant="ghost"
@@ -360,7 +364,7 @@ export default function SuppliersPage() {
                     ))}
                     {rows.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="px-4 py-8 text-center text-[0.9rem] text-ink-soft">
+                        <td colSpan={hasForeign ? 7 : 6} className="px-4 py-8 text-center text-[0.9rem] text-ink-soft">
                           No suppliers yet.
                         </td>
                       </tr>
