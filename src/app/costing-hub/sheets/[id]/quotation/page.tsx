@@ -208,7 +208,11 @@ export default function QuotationPage() {
           </Button>
         </div>
       </div>
-      {error ? <ErrorNote message={error} /> : null}
+      {error ? (
+        <div className="print:hidden">
+          <ErrorNote message={error} />
+        </div>
+      ) : null}
 
       {products ? (
         <Card className="mb-5 p-5 print:hidden">
@@ -310,7 +314,7 @@ export default function QuotationPage() {
       ) : (
         <div className="overflow-x-auto print:overflow-visible">
           <article className="quotation mx-auto flex min-h-[297mm] w-[210mm] flex-col bg-white text-[#1f2937] shadow-sm">
-            <header className="flex items-center justify-between bg-[#1F3A5F] px-[14mm] py-[9mm]">
+            <header className="flex items-center justify-between bg-[#1F3A5F] px-[20mm] py-[9mm]">
               <Image src="/manza-logo-white.png" alt="Manza Textile Mills" width={180} height={54} unoptimized className="h-[54px] w-auto" />
               <div className="text-right text-white">
                 <p className="text-[1.9rem] font-bold leading-none tracking-wide">QUOTATION</p>
@@ -318,7 +322,7 @@ export default function QuotationPage() {
               </div>
             </header>
 
-            <div className="flex-1 px-[14mm] py-[10mm]">
+            <div className="flex-1 px-[20mm] py-[10mm]">
               <div className="mb-8 flex items-start justify-between gap-8">
                 <div className="flex-1">
                   <p className="mb-1.5 text-[0.9rem] font-bold text-[#1F3A5F]">Prepared for</p>

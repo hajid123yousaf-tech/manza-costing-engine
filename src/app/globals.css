@@ -341,19 +341,25 @@ table.grid-input input {
   print-color-adjust: exact !important;
 }
 @media print {
-  @page manza-quote {
+  @page quotation {
     size: A4 portrait;
     margin: 0;
   }
   .quotation {
-    page: manza-quote;
-    position: absolute;
-    top: 0;
-    left: 0;
+    page: quotation; /* must stay in normal flow: absolute boxes ignore named pages */
+    margin: 0;
     width: 210mm;
     height: 297mm;
     min-height: 0;
     box-shadow: none;
     overflow: hidden;
+  }
+  /* The app shell around the quotation must add no space, or the bands leave the edges. */
+  body:has(.quotation),
+  body :is(div, main):has(.quotation) {
+    display: block;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
   }
 }
