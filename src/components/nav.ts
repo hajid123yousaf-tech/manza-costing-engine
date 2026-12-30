@@ -1,4 +1,5 @@
-import { BookOpen, FlaskConical, LayoutDashboard, Users, type LucideIcon } from "lucide-react";
+import { BookOpen, CalendarCheck, FlaskConical, LayoutDashboard, UserCog, Users, type LucideIcon } from "lucide-react";
+import { STAFF_HOME, type Role } from "@/lib/auth";
 
 export interface NavItem {
   href: string;
@@ -39,3 +40,28 @@ export const NAV: NavItem[] = [
     match: (p) => p === "/formulae" || p.startsWith("/formulae/"),
   },
 ];
+
+/** Owner-only user management. */
+const USERS_ITEM: NavItem = {
+  href: "/users",
+  label: "Users",
+  shortLabel: "Users",
+  icon: UserCog,
+  match: (p) => p === "/users" || p.startsWith("/users/"),
+};
+
+/** Staff may open only the attendance page. */
+const STAFF_ITEM: NavItem = {
+  href: STAFF_HOME,
+  label: "Attendance",
+  shortLabel: "Attendance",
+  icon: CalendarCheck,
+  match: (p) => p === STAFF_HOME || p.startsWith(`${STAFF_HOME}/`),
+};
+
+/** Menu items a role may see. */
+export function navFor(role: Role | null): NavItem[] {
+  if (role === "owner") return [...NAV, USERS_ITEM];
+  if (role === "staff") return [STAFF_ITEM];
+  return [];
+}

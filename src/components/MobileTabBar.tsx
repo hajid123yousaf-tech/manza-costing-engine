@@ -2,15 +2,18 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { NAV } from "./nav";
+import { useAuth } from "@/lib/auth";
+import { navFor } from "./nav";
 import { cn } from "./ui";
 
 export function MobileTabBar() {
   const pathname = usePathname() || "/";
+  const { role } = useAuth();
+  const items = navFor(role);
 
   return (
     <nav className="fixed inset-x-0 bottom-0 z-40 flex border-t border-hairline bg-surface pb-[env(safe-area-inset-bottom)] print:hidden md:hidden">
-      {NAV.map((item) => {
+      {items.map((item) => {
         const active = item.match(pathname);
         const Icon = item.icon;
         return (

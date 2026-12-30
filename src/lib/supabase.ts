@@ -9,6 +9,7 @@ if (!url || !anonKey) {
   );
 }
 
+// The session is kept in the browser so a login survives page reloads.
 export const supabase = createClient(url, anonKey, {
-  auth: { persistSession: false },
+  auth: { persistSession: true, autoRefreshToken: true },
 });

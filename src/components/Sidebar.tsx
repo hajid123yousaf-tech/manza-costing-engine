@@ -2,15 +2,18 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { NAV } from "./nav";
+import { homeFor, useAuth } from "@/lib/auth";
+import { navFor } from "./nav";
 import { cn } from "./ui";
 
 export function Sidebar() {
   const pathname = usePathname() || "/";
+  const { role } = useAuth();
+  const items = navFor(role);
 
   return (
     <aside className="hidden w-60 shrink-0 flex-col border-r border-hairline bg-surface p-6 print:hidden md:flex">
-      <Link href="/costing-hub" className="mb-8 flex items-center gap-2.5">
+      <Link href={role ? homeFor(role) : "/costing-hub"} className="mb-8 flex items-center gap-2.5">
         <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-ink text-[0.95rem] font-bold text-white">
           M
         </span>
@@ -21,7 +24,7 @@ export function Sidebar() {
 
       <nav>
         <ul className="space-y-1">
-          {NAV.map((item) => {
+          {items.map((item) => {
             const active = item.match(pathname);
             const Icon = item.icon;
             return (
