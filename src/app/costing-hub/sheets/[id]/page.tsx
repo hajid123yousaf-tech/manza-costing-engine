@@ -1025,6 +1025,13 @@ export default function CostSheetEditorPage() {
               >
                 Print
               </Button>
+              <ButtonLink
+                href={`/costing-hub/sheets/${routeId}/quotation`}
+                title="Customer quotation from the saved sheet"
+                className="min-h-[44px] px-3 py-1.5 text-[0.85rem] md:min-h-0"
+              >
+                Quotation
+              </ButtonLink>
               <Button
                 onClick={handleExcel}
                 className="min-h-[44px] px-3 py-1.5 text-[0.85rem] md:min-h-0"

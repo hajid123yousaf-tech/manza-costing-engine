@@ -333,3 +333,27 @@ table.grid-input input {
     print-color-adjust: exact !important;
   }
 }
+
+/* Customer quotation (/costing-hub/sheets/[id]/quotation) — one A4 portrait page, full-bleed colour bands. */
+.quotation,
+.quotation * {
+  -webkit-print-color-adjust: exact !important;
+  print-color-adjust: exact !important;
+}
+@media print {
+  @page manza-quote {
+    size: A4 portrait;
+    margin: 0;
+  }
+  .quotation {
+    page: manza-quote;
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 210mm;
+    height: 297mm;
+    min-height: 0;
+    box-shadow: none;
+    overflow: hidden;
+  }
+}

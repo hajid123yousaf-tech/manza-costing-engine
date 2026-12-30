@@ -14,7 +14,9 @@ import {
   periodFor,
   periodLabel,
   supplierAgeing,
+  supplierBillStatus,
   supplierLedger,
+  withBillStatusColumns,
   todayIso,
   type AgeingMode,
   type Period,
@@ -46,9 +48,12 @@ export default function SupplierLedgerPage() {
     const ledger = supplierLedger(supplier, data.vouchers, L, period);
     const foreign = supplier.currency !== "PKR";
     const asOf = todayIso();
+    const table = ledgerTable(ledger, { pkrColumn: foreign });
     return {
       ledger,
-      table: ledgerTable(ledger, { pkrColumn: foreign }),
+      table,
+      // Ledger view, print and Excel show each purchase bill's FIFO payment status as of today.
+      statusTable: withBillStatusColumns(table, ledger, supplierBillStatus(supplier, data.vouchers, L, asOf)),
       asOf,
       ageing: ageingTable([supplierAgeing(supplier, data.vouchers, L, asOf, ageMode)], {
         withSupplier: false,
@@ -66,7 +71,7 @@ export default function SupplierLedgerPage() {
       {
         name: "Ledger",
         subtitles: [`Supplier ledger — ${supplier.name}`, `${pLabel} · Amounts in ${supplier.currency}`],
-        tables: [view.table],
+        tables: [view.statusTable],
       },
     ]);
   }
@@ -159,7 +164,7 @@ export default function SupplierLedgerPage() {
 
             <SectionHeading
               title="Supplier ledger"
-              description={`${pLabel} · Amounts in ${supplier.currency}${supplier.currency !== "PKR" ? " with PKR equivalent" : ""}`}
+              description={`${pLabel} · Amounts in ${supplier.currency}${supplier.currency !== "PKR" ? " with PKR equivalent" : ""} · Bill status as of ${dateLabel(view.asOf)}, payments applied to the oldest bills first`}
               action={
                 <ExportButtons onPrint={() => print("ledger")} onExcel={excelLedger}>
                   <Button onClick={() => print("statement")}>
@@ -169,7 +174,7 @@ export default function SupplierLedgerPage() {
                 </ExportButtons>
               }
             />
-            <ReportTableView table={view.table} className="mb-8" />
+            <ReportTableView table={view.statusTable} className="mb-8" />
 
             <SectionHeading
               title="Ageing"
@@ -203,8 +208,8 @@ export default function SupplierLedgerPage() {
         ) : (
           <PrintReport
             title={`Supplier ledger — ${supplier.name}`}
-            subtitles={[pLabel, `Amounts in ${supplier.currency}`]}
-            tables={[view.table]}
+            subtitles={[pLabel, `Amounts in ${supplier.currency}`, `Bill status as of ${dateLabel(view.asOf)}`]}
+            tables={[view.statusTable]}
           />
         )
       ) : null}

@@ -21,6 +21,7 @@ export const LEDGER_SECTIONS = [
   { href: "/ledgers", label: "Overview" },
   { href: "/ledgers/vouchers", label: "Vouchers" },
   { href: "/ledgers/suppliers", label: "Suppliers" },
+  { href: "/ledgers/ageing", label: "Ageing" },
   { href: "/ledgers/expenses", label: "Expenses" },
   { href: "/ledgers/cash-book", label: "Cash book" },
   { href: "/ledgers/bank-book", label: "Bank book" },

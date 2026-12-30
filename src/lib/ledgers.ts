@@ -535,21 +535,34 @@ function daysBetween(fromIso: string, toIso: string): number {
   return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86400000);
 }
 
+/** One bill (or a Cr opening balance) after FIFO allocation. */
+export interface AllocatedBill {
+  /** Voucher id; "" for the opening balance. */
+  id: string;
+  date: string;
+  dueDate: string | null;
+  amount: number;
+  /** Still unpaid after payments and debit notes are applied. */
+  left: number;
+  pkrPerUnit: number;
+  key: string;
+}
+
 /**
- * Payments and debit notes (and a Dr opening balance) are applied to the
- * oldest bills first (a Cr opening balance counts as the oldest bill). What
- * remains of each bill is bucketed by days since its bill date, or in "due"
- * mode by days overdue (due_date, falling back to the bill date).
+ * FIFO core shared by the ageing reports and the bill status column.
+ * Posted payments and debit notes dated on or before `asOf` (and a Dr opening
+ * balance) form one pool that pays the oldest bills first; a Cr opening
+ * balance counts as the oldest bill. Void vouchers are ignored. `unapplied`
+ * is what is left of the pool — paid in advance, the supplier owes us.
  */
-export function supplierAgeing(
+export function allocateSupplierBills(
   s: LedgerSupplier,
   vouchers: LedgerVoucher[],
   L: Lookups,
   asOf: string = todayIso(),
-  mode: AgeingMode = "bill",
-): AgeingRow {
+): { bills: AllocatedBill[]; unapplied: number; credits: number; creditsPkr: number } {
   const rate = rateFor(L, s.currency);
-  const bills: { date: string; ageFrom: string; amount: number; pkrPerUnit: number; key: string }[] = [];
+  const bills: AllocatedBill[] = [];
   let credits = 0;
   let creditsPkr = 0;
 
@@ -557,9 +570,11 @@ export function supplierAgeing(
   if (ob > 0) {
     if (s.opening_balance_side === "cr")
       bills.push({
+        id: "",
         date: s.opening_date ?? "1900-01-01",
-        ageFrom: s.opening_date ?? "1900-01-01",
+        dueDate: null,
         amount: ob,
+        left: ob,
         pkrPerUnit: rate,
         key: "",
       });
@@ -573,9 +588,11 @@ export function supplierAgeing(
     const amt = num(v.amount);
     if (v.voucher_type === "purchase_bill") {
       bills.push({
+        id: v.id,
         date: v.voucher_date,
-        ageFrom: mode === "due" && v.due_date ? v.due_date : v.voucher_date,
+        dueDate: v.due_date,
         amount: amt,
+        left: amt,
         pkrPerUnit: amt > 0 ? num(v.amount_pkr) / amt : rate,
         key: v.created_at,
       });
@@ -585,6 +602,30 @@ export function supplierAgeing(
     }
   }
   bills.sort((a, b) => a.date.localeCompare(b.date) || a.key.localeCompare(b.key));
+
+  let pool = credits;
+  for (const b of bills) {
+    const applied = Math.min(pool, b.amount);
+    pool -= applied;
+    b.left = b.amount - applied;
+  }
+  return { bills, unapplied: pool, credits, creditsPkr };
+}
+
+/**
+ * Payments and debit notes (and a Dr opening balance) are applied to the
+ * oldest bills first (a Cr opening balance counts as the oldest bill). What
+ * remains of each bill is bucketed by days since its bill date, or in "due"
+ * mode by days overdue (due_date, falling back to the bill date).
+ */
+export function supplierAgeing(
+  s: LedgerSupplier,
+  vouchers: LedgerVoucher[],
+  L: Lookups,
+  asOf: string = todayIso(),
+  mode: AgeingMode = "bill",
+): AgeingRow {
+  const { bills, unapplied, credits, creditsPkr } = allocateSupplierBills(s, vouchers, L, asOf);
 
   const row: AgeingRow = {
     supplier: s,
@@ -597,13 +638,11 @@ export function supplierAgeing(
     advance: 0,
     pkr: { notDue: 0, b0_30: 0, b31_60: 0, b61_90: 0, b90: 0, total: 0, advance: 0 },
   };
-  let pool = credits;
   for (const b of bills) {
-    const applied = Math.min(pool, b.amount);
-    pool -= applied;
-    const left = b.amount - applied;
+    const left = b.left;
     if (left <= 0.000001) continue;
-    const days = daysBetween(b.ageFrom, asOf);
+    const ageFrom = mode === "due" && b.dueDate ? b.dueDate : b.date;
+    const days = daysBetween(ageFrom, asOf);
     // Bill mode: 0–30 days old includes today. Due mode: due today or later is not yet due; overdue starts at 1 day.
     const key =
       mode === "due" && days <= 0
@@ -618,8 +657,8 @@ export function supplierAgeing(
     row[key] += left;
     row.pkr[key] += left * b.pkrPerUnit;
   }
-  row.advance = pool;
-  row.pkr.advance = credits > 0 ? (pool / credits) * creditsPkr : 0;
+  row.advance = unapplied;
+  row.pkr.advance = credits > 0 ? (unapplied / credits) * creditsPkr : 0;
   for (const k of ["notDue", "b0_30", "b31_60", "b61_90", "b90"] as const) {
     row[k] = round2(row[k]);
     row.pkr[k] = round2(row.pkr[k]);
@@ -757,5 +796,84 @@ export function ageingTable(
     numeric,
     rows: out,
     widths: withSupplier ? [28, 9, ...bucketWidths, 18, 15] : [9, ...bucketWidths, 18, 15],
+  };
+}
+
+/* ---------- Supplier payables ageing (Ledgers → Ageing) ---------- */
+
+/**
+ * One row per supplier: total still payable, then the unpaid amounts by age
+ * from the bill date. Amounts in each supplier's currency; the grand total is
+ * the PKR equivalent, as in the other supplier ageing tables.
+ */
+export function payablesAgeingTable(rows: AgeingRow[], opts: { title?: string } = {}): ReportTable {
+  const headers = [
+    "Supplier",
+    "Currency",
+    "Total payable",
+    "Current (0–30)",
+    "31–60 days",
+    "61–90 days",
+    "Over 90 days",
+    "Advance paid (Dr)",
+  ];
+  const out: ReportRow[] = rows.map((a) => ({
+    cells: [a.supplier.name, a.supplier.currency, a.total, a.b0_30 || null, a.b31_60 || null, a.b61_90 || null, a.b90 || null, a.advance || null],
+    href: `/ledgers/suppliers/${a.supplier.id}`,
+  }));
+  if (rows.length > 0) {
+    const sum = (k: keyof AgeingRow["pkr"]) => round2(rows.reduce((s, a) => s + a.pkr[k], 0));
+    out.push({
+      cells: ["Grand total (PKR equivalent)", "PKR", sum("total"), sum("b0_30"), sum("b31_60"), sum("b61_90"), sum("b90"), sum("advance")],
+      kind: "total",
+    });
+  }
+  return {
+    title: opts.title,
+    headers,
+    numeric: headers.map((_, i) => i >= 2),
+    rows: out,
+    widths: [30, 9, 17, 16, 15, 15, 15, 17],
+  };
+}
+
+/* ---------- Purchase bill payment status ---------- */
+
+export type BillStatus = "Unpaid" | "Part paid" | "Paid";
+
+/** Per purchase bill id: FIFO status and the amount still due, as of `asOf`. */
+export function supplierBillStatus(
+  s: LedgerSupplier,
+  vouchers: LedgerVoucher[],
+  L: Lookups,
+  asOf: string = todayIso(),
+): Map<string, { status: BillStatus; due: number }> {
+  const out = new Map<string, { status: BillStatus; due: number }>();
+  for (const b of allocateSupplierBills(s, vouchers, L, asOf).bills) {
+    if (!b.id) continue;
+    const due = round2(b.left);
+    const status: BillStatus = due <= 0 ? "Paid" : due >= round2(b.amount) ? "Unpaid" : "Part paid";
+    out.set(b.id, { status, due: Math.max(due, 0) });
+  }
+  return out;
+}
+
+/** Adds "Status" and "Amount due" columns to a supplier ledgerTable (purchase bill rows only). */
+export function withBillStatusColumns(
+  table: ReportTable,
+  ledger: LedgerResult,
+  status: Map<string, { status: BillStatus; due: number }>,
+): ReportTable {
+  // ledgerTable rows: [opening, ...one per ledger line, period total, closing].
+  return {
+    ...table,
+    headers: [...table.headers, "Status", "Amount due"],
+    numeric: [...table.numeric, false, true],
+    widths: table.widths ? [...table.widths, 11, 15] : undefined,
+    rows: table.rows.map((row, i) => {
+      const line = i >= 1 && i <= ledger.lines.length ? ledger.lines[i - 1] : null;
+      const st = line ? status.get(line.id) : undefined;
+      return { ...row, cells: [...row.cells, st ? st.status : null, st ? st.due : null] };
+    }),
   };
 }
