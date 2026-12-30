@@ -62,6 +62,7 @@ const STAFF_ITEM: NavItem = {
 /** Menu items a role may see. */
 export function navFor(role: Role | null): NavItem[] {
   if (role === "owner") return [...NAV, USERS_ITEM];
+  if (role === "payroll") return NAV.filter((item) => item.href === "/attendance-salary");
   if (role === "staff") return [STAFF_ITEM];
   return [];
 }

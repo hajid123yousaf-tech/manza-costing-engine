@@ -8,6 +8,7 @@ import { Button, Card, ErrorNote, Field, PageHeader, SectionHeading, Spinner, Su
 
 const ROLES: { value: Role; label: string }[] = [
   { value: "staff", label: "Staff — attendance page only" },
+  { value: "payroll", label: "Payroll — Attendance & Salary" },
   { value: "owner", label: "Owner — every module" },
 ];
 

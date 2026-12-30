@@ -20,6 +20,7 @@ export function AppShell({ children }: { children: ReactNode }) {
  * Phase 1 access control (in the browser):
  *  - not logged in → /login
  *  - staff on any page but attendance → the attendance page
+ *  - payroll outside Attendance & Salary → the Attendance & Salary home
  *  - logged in without a user_roles row → told to ask the owner
  */
 function Gate({ children }: { children: ReactNode }) {

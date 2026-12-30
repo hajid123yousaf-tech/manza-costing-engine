@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import type { Session } from "@supabase/supabase-js";
 import { supabase } from "./supabase";
 
-export type Role = "owner" | "staff";
+export type Role = "owner" | "staff" | "payroll";
 
 export interface UserRoleRow {
   user_id: string;
@@ -16,15 +16,20 @@ export interface UserRoleRow {
 /** The only page staff may open. */
 export const STAFF_HOME = "/attendance-salary/attendance";
 export const OWNER_HOME = "/costing-hub";
+/** Payroll's home and module: the whole Attendance & Salary module. */
+export const PAYROLL_HOME = "/attendance-salary";
 export const LOGIN_PATH = "/login";
 
 export function homeFor(role: Role): string {
-  return role === "owner" ? OWNER_HOME : STAFF_HOME;
+  if (role === "owner") return OWNER_HOME;
+  if (role === "payroll") return PAYROLL_HOME;
+  return STAFF_HOME;
 }
 
-/** Owner opens everything. Staff opens only the attendance page. */
+/** Owner opens everything. Payroll opens Attendance & Salary. Staff opens only the attendance page. */
 export function canAccess(role: Role, pathname: string): boolean {
   if (role === "owner") return true;
+  if (role === "payroll") return pathname === PAYROLL_HOME || pathname.startsWith(`${PAYROLL_HOME}/`);
   return pathname === STAFF_HOME || pathname.startsWith(`${STAFF_HOME}/`);
 }
 
@@ -59,7 +64,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return;
     }
     const r = (data as { role: string } | null)?.role;
-    setRole(r === "owner" || r === "staff" ? r : null);
+    setRole(r === "owner" || r === "staff" || r === "payroll" ? r : null);
     setRoleError(null);
   }, []);
 

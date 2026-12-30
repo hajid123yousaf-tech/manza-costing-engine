@@ -63,7 +63,7 @@ export default function SalarySlipsPage() {
   }, []);
 
   useEffect(() => {
-    if (!monthInput || role !== "owner") return;
+    if (!monthInput || (role !== "owner" && role !== "payroll")) return;
     const periodDate = monthInputToPeriod(monthInput);
     void (async () => {
       const { start, end } = monthRange(periodDate);
@@ -141,7 +141,7 @@ export default function SalarySlipsPage() {
     [data, employeeId],
   );
 
-  if (role !== "owner") return null;
+  if (role !== "owner" && role !== "payroll") return null;
   const periodDate = monthInput ? monthInputToPeriod(monthInput) : null;
   const backHref = `/attendance-salary/salary${monthInput ? `?month=${monthInput}` : ""}`;
 
