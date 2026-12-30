@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 import {
   compactPrintFontSize,
@@ -31,6 +32,7 @@ import {
 } from "@/lib/types";
 import {
   Button,
+  ButtonLink,
   Card,
   ErrorNote,
   PageHeader,
@@ -553,6 +555,15 @@ export default function SalaryPage() {
       ) : (
         <>
           <div className="mb-4 flex flex-wrap items-center justify-end gap-2">
+            {rows.length > 0 ? (
+              dirty ? (
+                <Button disabled title="Save changes first — slips show the saved figures">
+                  Salary slips
+                </Button>
+              ) : (
+                <ButtonLink href={`/attendance-salary/salary/slips?month=${monthInput}`}>Salary slips</ButtonLink>
+              )
+            ) : null}
             {!finalized ? (
               <>
                 <Button disabled={busy} onClick={generate}>
@@ -628,6 +639,12 @@ export default function SalaryPage() {
                           <p className="text-[0.75rem] text-ink-soft">
                             #{employee.employee_code} · {isMonthly ? "Monthly" : "Daily"}
                           </p>
+                          <Link
+                            href={`/attendance-salary/salary/slips?month=${monthInput}&employee=${employee.id}`}
+                            className="text-[0.75rem] font-medium text-ink underline underline-offset-2 print:hidden"
+                          >
+                            Slip
+                          </Link>
                         </td>
                         <td className="px-3 py-2 text-right">
                           <input

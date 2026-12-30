@@ -285,3 +285,51 @@ table.grid-input input {
     page: manza-plain-landscape;
   }
 }
+
+/* Salary slips (/attendance-salary/salary/slips) — one A4 portrait page per employee. */
+.salary-slip .slip-section {
+  font-weight: 700;
+  font-size: 0.85rem;
+  margin-bottom: 0.35rem;
+}
+.salary-slip .slip-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.salary-slip .slip-table th,
+.salary-slip .slip-table td {
+  border: 1px solid #000;
+  padding: 5px 9px;
+  font-size: 0.85rem;
+  line-height: 1.35;
+  vertical-align: top;
+}
+.salary-slip .slip-table th {
+  text-align: left;
+  font-weight: 600;
+  background: #f3f3f3;
+}
+.salary-slip .slip-table .v {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+@media print {
+  @page manza-slip {
+    size: A4 portrait;
+    margin: 14mm;
+  }
+  .salary-slip {
+    page: manza-slip;
+    break-inside: avoid;
+    color: #000;
+  }
+  .salary-slip + .salary-slip {
+    break-before: page;
+  }
+  .salary-slip,
+  .salary-slip * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+}
