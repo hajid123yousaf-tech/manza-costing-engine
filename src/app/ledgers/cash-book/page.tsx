@@ -4,11 +4,10 @@ import { useMemo, useState } from "react";
 import { useLedgerData } from "@/lib/ledgersData";
 import { downloadReportExcel } from "@/lib/ledgersExcel";
 import {
-  buildLedger,
-  cashEntries,
+  bookTable,
+  cashBook,
   dateLabel,
   fmtBal,
-  ledgerTable,
   num,
   periodFor,
   periodLabel,
@@ -23,8 +22,8 @@ export default function CashBookPage() {
 
   const view = useMemo(() => {
     if (!data || !L) return null;
-    const ledger = buildLedger(num(data.settings?.cash_opening_balance), cashEntries(data.vouchers, L), period);
-    return { ledger, table: ledgerTable(ledger) };
+    const ledger = cashBook(data.settings, data.vouchers, L, period);
+    return { ledger, table: bookTable(ledger) };
   }, [data, L, period]);
 
   const pLabel = periodLabel(period);

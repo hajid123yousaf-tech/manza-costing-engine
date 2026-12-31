@@ -4,11 +4,10 @@ import { useEffect, useMemo, useState } from "react";
 import { useLedgerData } from "@/lib/ledgersData";
 import { downloadReportExcel } from "@/lib/ledgersExcel";
 import {
-  bankEntries,
-  buildLedger,
+  bankBook,
+  bookTable,
   dateLabel,
   fmtBal,
-  ledgerTable,
   num,
   periodFor,
   periodLabel,
@@ -36,8 +35,8 @@ export default function BankBookPage() {
 
   const view = useMemo(() => {
     if (!data || !L || !account) return null;
-    const ledger = buildLedger(num(account.opening_balance), bankEntries(account, data.vouchers, L), period);
-    return { ledger, table: ledgerTable(ledger) };
+    const ledger = bankBook(account, data.vouchers, L, period);
+    return { ledger, table: bookTable(ledger) };
   }, [data, L, account, period]);
 
   const pLabel = periodLabel(period);

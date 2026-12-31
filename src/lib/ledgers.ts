@@ -481,12 +481,41 @@ export function bankEntries(account: LedgerBankAccount, vouchers: LedgerVoucher[
   return out;
 }
 
+export interface BookResult extends LedgerResult {
+  /** The balance starts here; null = no date set, every voucher counts. */
+  openingDate: string | null;
+  /** Entries in the period dated before the opening date — listed, never counted. */
+  beforeOpening: LedgerEntry[];
+  /** The period reaches back to the opening date, so its opening row is the account's own opening balance. */
+  startsAtOpening: boolean;
+}
+
+/** Cash / bank book: the opening balance plus only the entries dated on or after the opening date. */
+function buildBook(base: number, openingDate: string | null, entries: LedgerEntry[], p: Period): BookResult {
+  const early = openingDate ? entries.filter((e) => e.date < openingDate) : [];
+  const counted = openingDate ? entries.filter((e) => e.date >= openingDate) : entries;
+  return {
+    ...buildLedger(base, counted, p),
+    openingDate,
+    beforeOpening: buildLedger(0, early, p).lines,
+    startsAtOpening: !!openingDate && (!p.from || p.from <= openingDate),
+  };
+}
+
+export function cashBook(settings: LedgerSettings | null, vouchers: LedgerVoucher[], L: Lookups, p: Period): BookResult {
+  return buildBook(num(settings?.cash_opening_balance), settings?.cash_opening_date ?? null, cashEntries(vouchers, L), p);
+}
+
+export function bankBook(account: LedgerBankAccount, vouchers: LedgerVoucher[], L: Lookups, p: Period): BookResult {
+  return buildBook(num(account.opening_balance), account.opening_date, bankEntries(account, vouchers, L), p);
+}
+
 export function cashBalance(settings: LedgerSettings | null, vouchers: LedgerVoucher[], L: Lookups): number {
-  return buildLedger(num(settings?.cash_opening_balance), cashEntries(vouchers, L), periodFor("all")).closing;
+  return cashBook(settings, vouchers, L, periodFor("all")).closing;
 }
 
 export function bankBalance(account: LedgerBankAccount, vouchers: LedgerVoucher[], L: Lookups): number {
-  return buildLedger(num(account.opening_balance), bankEntries(account, vouchers, L), periodFor("all")).closing;
+  return bankBook(account, vouchers, L, periodFor("all")).closing;
 }
 
 /* ---------- Expense ledger ---------- */
@@ -740,6 +769,23 @@ export function ledgerTable(
     rows,
     widths: pkr ? [13, 12, 40, 16, 15, 15, 15, 18] : [13, 12, 44, 16, 15, 15, 18],
   };
+}
+
+/**
+ * ledgerTable for a cash / bank book. Entries dated before the opening date
+ * come first, marked "Not counted"; the running balance starts at the opening
+ * row below them, and the period totals leave them out.
+ */
+export function bookTable(r: BookResult): ReportTable {
+  const table = ledgerTable(r, {
+    openingLabel:
+      r.openingDate && r.startsAtOpening ? `Opening Balance as of ${dateLabel(r.openingDate)}` : undefined,
+  });
+  const early: ReportRow[] = r.beforeOpening.map((e) => ({
+    cells: [dateLabel(e.date), e.voucherNo, e.particulars, e.reference, e.debit || null, e.credit || null, "Not counted"],
+    editHref: e.editHref,
+  }));
+  return { ...table, rows: [...early, ...table.rows] };
 }
 
 export function ageingTable(
