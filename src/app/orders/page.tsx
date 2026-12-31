@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
-import { useAuth } from "@/lib/auth";
+import { EditOnly, useAuth } from "@/lib/auth";
 import { dateLabel } from "@/lib/attendanceSalary";
 import { formatMoney } from "@/lib/format";
 import { ORDER_STATUSES, orderTotal, type Order, type OrderItem, type OrderStatus } from "@/lib/orders";
@@ -13,13 +13,14 @@ type OrderListRow = Order & { order_items: Pick<OrderItem, "quantity" | "unit_pr
 
 export default function OrdersPage() {
   const router = useRouter();
-  const { role } = useAuth();
+  const { can } = useAuth();
+  const allowed = can("orders", "view");
   const [orders, setOrders] = useState<OrderListRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<"all" | OrderStatus>("all");
 
   useEffect(() => {
-    if (role !== "owner") return;
+    if (!allowed) return;
     void (async () => {
       const { data, error } = await supabase
         .from("orders")
@@ -29,18 +30,20 @@ export default function OrdersPage() {
       if (error) setError(error.message);
       else setOrders((data ?? []) as OrderListRow[]);
     })();
-  }, [role]);
+  }, [allowed]);
 
-  if (role !== "owner") return null;
+  if (!allowed) return null;
 
   const filtered = (orders ?? []).filter((o) => status === "all" || o.status === status);
 
   return (
     <div>
       <PageHeader title="Orders" description="Customer orders, newest first.">
-        <ButtonLink href="/orders/new" variant="primary">
-          New order
-        </ButtonLink>
+        <EditOnly>
+          <ButtonLink href="/orders/new" variant="primary">
+            New order
+          </ButtonLink>
+        </EditOnly>
       </PageHeader>
 
       {error ? <ErrorNote message={error} /> : null}

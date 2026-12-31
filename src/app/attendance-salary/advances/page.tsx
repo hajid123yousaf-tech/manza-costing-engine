@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Pencil } from "lucide-react";
+import { EditOnly } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
 import { advanceBalance, dateLabel, todayIso } from "@/lib/attendanceSalary";
 import { downloadAdvancesExcel } from "@/lib/attendanceSalaryExcel";
@@ -249,92 +250,94 @@ export default function AdvancesPage() {
       ) : (
         <>
           <div ref={formRef} className="scroll-mt-6" />
-          <Card className={cn("mb-6 p-6", editingId && "ring-2 ring-lime")}>
-            <SectionHeading
-              title={editingId ? "Edit transaction" : "Log a transaction"}
-              description={
-                editingId
-                  ? "Changes flow into the employee ledger and the advance balance. Salary-deduction rows were created when a salary month was finalized."
-                  : undefined
-              }
-            />
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-              <Field label="Employee">
-                <select
-                  className="field"
-                  value={form.employee_id}
-                  onChange={(e) => setForm((f) => ({ ...f, employee_id: e.target.value }))}
-                >
-                  {employees.map((e) => (
-                    <option key={e.id} value={e.id}>
-                      #{e.employee_code} {e.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Date">
-                <input
-                  type="date"
-                  className="field"
-                  value={form.date}
-                  onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))}
-                />
-              </Field>
-              <Field label="Type">
-                <div className="inline-flex gap-1 rounded-full border border-hairline bg-canvas p-1">
-                  {ADVANCE_TYPES.map((t) => (
-                    <button
-                      key={t.value}
-                      type="button"
-                      onClick={() => setForm((f) => ({ ...f, type: t.value }))}
-                      className={cn(
-                        "rounded-full px-3.5 py-1.5 text-[0.85rem] font-medium transition-colors",
-                        form.type === t.value
-                          ? "bg-ink text-white"
-                          : "text-ink-soft hover:text-ink",
-                      )}
-                    >
-                      {t.label}
-                    </button>
-                  ))}
-                </div>
-              </Field>
-              <Field label="Amount">
-                <input
-                  type="number"
-                  step="0.01"
-                  className="field"
-                  placeholder="0"
-                  value={form.amount === 0 ? "" : form.amount}
-                  onChange={(e) =>
-                    setForm((f) => ({ ...f, amount: e.target.value === "" ? 0 : Number(e.target.value) }))
-                  }
-                />
-              </Field>
-              <Field label="Notes">
-                <input
-                  className="field"
-                  value={form.notes}
-                  onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))}
-                />
-              </Field>
-            </div>
-            <div className="mt-5 flex flex-wrap justify-end gap-2">
-              {editingId ? (
-                <>
-                  <Button variant="danger" disabled={submitting} onClick={removeTxn}>
-                    {confirmDelete ? "Click again to delete" : "Delete"}
-                  </Button>
-                  <Button variant="ghost" disabled={submitting} onClick={stopEdit}>
-                    Cancel
-                  </Button>
-                </>
-              ) : null}
-              <Button variant="primary" disabled={submitting} onClick={submit}>
-                {submitting ? "Saving…" : editingId ? "Save changes" : "Log transaction"}
-              </Button>
-            </div>
-          </Card>
+          <EditOnly>
+            <Card className={cn("mb-6 p-6", editingId && "ring-2 ring-lime")}>
+              <SectionHeading
+                title={editingId ? "Edit transaction" : "Log a transaction"}
+                description={
+                  editingId
+                    ? "Changes flow into the employee ledger and the advance balance. Salary-deduction rows were created when a salary month was finalized."
+                    : undefined
+                }
+              />
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+                <Field label="Employee">
+                  <select
+                    className="field"
+                    value={form.employee_id}
+                    onChange={(e) => setForm((f) => ({ ...f, employee_id: e.target.value }))}
+                  >
+                    {employees.map((e) => (
+                      <option key={e.id} value={e.id}>
+                        #{e.employee_code} {e.name}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Date">
+                  <input
+                    type="date"
+                    className="field"
+                    value={form.date}
+                    onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))}
+                  />
+                </Field>
+                <Field label="Type">
+                  <div className="inline-flex gap-1 rounded-full border border-hairline bg-canvas p-1">
+                    {ADVANCE_TYPES.map((t) => (
+                      <button
+                        key={t.value}
+                        type="button"
+                        onClick={() => setForm((f) => ({ ...f, type: t.value }))}
+                        className={cn(
+                          "rounded-full px-3.5 py-1.5 text-[0.85rem] font-medium transition-colors",
+                          form.type === t.value
+                            ? "bg-ink text-white"
+                            : "text-ink-soft hover:text-ink",
+                        )}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+                </Field>
+                <Field label="Amount">
+                  <input
+                    type="number"
+                    step="0.01"
+                    className="field"
+                    placeholder="0"
+                    value={form.amount === 0 ? "" : form.amount}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, amount: e.target.value === "" ? 0 : Number(e.target.value) }))
+                    }
+                  />
+                </Field>
+                <Field label="Notes">
+                  <input
+                    className="field"
+                    value={form.notes}
+                    onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))}
+                  />
+                </Field>
+              </div>
+              <div className="mt-5 flex flex-wrap justify-end gap-2">
+                {editingId ? (
+                  <>
+                    <Button variant="danger" disabled={submitting} onClick={removeTxn}>
+                      {confirmDelete ? "Click again to delete" : "Delete"}
+                    </Button>
+                    <Button variant="ghost" disabled={submitting} onClick={stopEdit}>
+                      Cancel
+                    </Button>
+                  </>
+                ) : null}
+                <Button variant="primary" disabled={submitting} onClick={submit}>
+                  {submitting ? "Saving…" : editingId ? "Save changes" : "Log transaction"}
+                </Button>
+              </div>
+            </Card>
+          </EditOnly>
 
           <Card className="mb-6 overflow-hidden">
             <div className="overflow-x-auto">
@@ -423,9 +426,11 @@ export default function AdvancesPage() {
                       </td>
                       <td className="px-4 py-2 text-ink-soft">{t.notes || "—"}</td>
                       <td className="px-2 py-1.5 text-right">
-                        <Button variant="ghost" className="px-2.5" title="Edit" onClick={() => startEdit(t)}>
-                          <Pencil size={15} />
-                        </Button>
+                        <EditOnly>
+                          <Button variant="ghost" className="px-2.5" title="Edit" onClick={() => startEdit(t)}>
+                            <Pencil size={15} />
+                          </Button>
+                        </EditOnly>
                       </td>
                     </tr>
                   ))}

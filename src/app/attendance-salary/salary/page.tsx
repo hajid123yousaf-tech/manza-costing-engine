@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { EditOnly } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
 import {
   compactPrintFontSize,
@@ -547,9 +548,11 @@ export default function SalaryPage() {
             you can adjust every figure before finalizing.
           </p>
           <div className="mt-5 flex justify-center">
-            <Button variant="primary" disabled={busy} onClick={generate}>
-              {busy ? "Generating…" : "Generate"}
-            </Button>
+            <EditOnly>
+              <Button variant="primary" disabled={busy} onClick={generate}>
+                {busy ? "Generating…" : "Generate"}
+              </Button>
+            </EditOnly>
           </div>
         </Card>
       ) : (
@@ -564,49 +567,51 @@ export default function SalaryPage() {
                 <ButtonLink href={`/attendance-salary/salary/slips?month=${monthInput}`}>Salary slips</ButtonLink>
               )
             ) : null}
-            {!finalized ? (
-              <>
-                <Button disabled={busy} onClick={generate}>
-                  {busy ? "Regenerating…" : "Regenerate"}
-                </Button>
-                <Button variant="primary" disabled={busy || !dirty} onClick={saveChanges}>
-                  Save changes
-                </Button>
-                {confirmingFinalize ? (
-                  <>
-                    <span className="text-[0.85rem] text-ink-soft">
-                      Locks the period and logs advance deductions — sure?
-                    </span>
-                    <Button disabled={busy} onClick={() => setConfirmingFinalize(false)}>
-                      Cancel
-                    </Button>
-                    <Button variant="danger" disabled={busy} onClick={finalize}>
-                      {busy ? "Finalizing…" : "Confirm finalize"}
-                    </Button>
-                  </>
-                ) : (
-                  <Button variant="danger" disabled={busy} onClick={finalize}>
-                    Finalize
+            <EditOnly>
+              {!finalized ? (
+                <>
+                  <Button disabled={busy} onClick={generate}>
+                    {busy ? "Regenerating…" : "Regenerate"}
                   </Button>
-                )}
-              </>
-            ) : confirmingReopen ? (
-              <>
-                <span className="text-[0.85rem] text-ink-soft">
-                  Unlocks this month and removes its logged advance deductions until you finalize again — sure?
-                </span>
-                <Button disabled={busy} onClick={() => setConfirmingReopen(false)}>
-                  Cancel
+                  <Button variant="primary" disabled={busy || !dirty} onClick={saveChanges}>
+                    Save changes
+                  </Button>
+                  {confirmingFinalize ? (
+                    <>
+                      <span className="text-[0.85rem] text-ink-soft">
+                        Locks the period and logs advance deductions — sure?
+                      </span>
+                      <Button disabled={busy} onClick={() => setConfirmingFinalize(false)}>
+                        Cancel
+                      </Button>
+                      <Button variant="danger" disabled={busy} onClick={finalize}>
+                        {busy ? "Finalizing…" : "Confirm finalize"}
+                      </Button>
+                    </>
+                  ) : (
+                    <Button variant="danger" disabled={busy} onClick={finalize}>
+                      Finalize
+                    </Button>
+                  )}
+                </>
+              ) : confirmingReopen ? (
+                <>
+                  <span className="text-[0.85rem] text-ink-soft">
+                    Unlocks this month and removes its logged advance deductions until you finalize again — sure?
+                  </span>
+                  <Button disabled={busy} onClick={() => setConfirmingReopen(false)}>
+                    Cancel
+                  </Button>
+                  <Button variant="danger" disabled={busy} onClick={reopen}>
+                    {busy ? "Reopening…" : "Confirm reopen"}
+                  </Button>
+                </>
+              ) : (
+                <Button disabled={busy} onClick={reopen}>
+                  Reopen to edit
                 </Button>
-                <Button variant="danger" disabled={busy} onClick={reopen}>
-                  {busy ? "Reopening…" : "Confirm reopen"}
-                </Button>
-              </>
-            ) : (
-              <Button disabled={busy} onClick={reopen}>
-                Reopen to edit
-              </Button>
-            )}
+              )}
+            </EditOnly>
           </div>
 
           <Card className="overflow-hidden">

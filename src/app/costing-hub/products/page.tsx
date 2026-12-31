@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { EditOnly } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
 import { PRODUCT_COST_FIELDS, type Product } from "@/lib/types";
 import {
@@ -189,27 +190,29 @@ export default function ProductsPage() {
                       )}
                     >
                       <td className="px-4 py-2">
-                        <div className="flex items-center gap-1">
-                          <button
-                            onClick={() => move(realIndex, -1)}
-                            disabled={realIndex === 0 || savingId === p.id}
-                            className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded border border-hairline text-ink-soft hover:bg-canvas disabled:opacity-30 md:min-h-0 md:min-w-0 md:px-1.5"
-                            aria-label="Move up"
-                          >
-                            ↑
-                          </button>
-                          <button
-                            onClick={() => move(realIndex, 1)}
-                            disabled={
-                              realIndex === products.length - 1 ||
-                              savingId === p.id
-                            }
-                            className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded border border-hairline text-ink-soft hover:bg-canvas disabled:opacity-30 md:min-h-0 md:min-w-0 md:px-1.5"
-                            aria-label="Move down"
-                          >
-                            ↓
-                          </button>
-                        </div>
+                        <EditOnly>
+                          <div className="flex items-center gap-1">
+                            <button
+                              onClick={() => move(realIndex, -1)}
+                              disabled={realIndex === 0 || savingId === p.id}
+                              className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded border border-hairline text-ink-soft hover:bg-canvas disabled:opacity-30 md:min-h-0 md:min-w-0 md:px-1.5"
+                              aria-label="Move up"
+                            >
+                              ↑
+                            </button>
+                            <button
+                              onClick={() => move(realIndex, 1)}
+                              disabled={
+                                realIndex === products.length - 1 ||
+                                savingId === p.id
+                              }
+                              className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded border border-hairline text-ink-soft hover:bg-canvas disabled:opacity-30 md:min-h-0 md:min-w-0 md:px-1.5"
+                              aria-label="Move down"
+                            >
+                              ↓
+                            </button>
+                          </div>
+                        </EditOnly>
                       </td>
                       <td className="px-4 py-2">
                         <input
@@ -240,25 +243,27 @@ export default function ProductsPage() {
                         )}
                       </td>
                       <td className="px-4 py-2">
-                        <div className="flex items-center justify-end gap-2">
-                          {isDirty(p.id) ? (
+                        <EditOnly>
+                          <div className="flex items-center justify-end gap-2">
+                            {isDirty(p.id) ? (
+                              <Button
+                                variant="primary"
+                                className="min-h-[40px] px-3 py-1.5 text-[0.85rem] md:min-h-0"
+                                disabled={savingId === p.id}
+                                onClick={() => saveRow(p)}
+                              >
+                                Save
+                              </Button>
+                            ) : null}
                             <Button
-                              variant="primary"
                               className="min-h-[40px] px-3 py-1.5 text-[0.85rem] md:min-h-0"
                               disabled={savingId === p.id}
-                              onClick={() => saveRow(p)}
+                              onClick={() => toggleActive(p)}
                             >
-                              Save
+                              {p.is_active ? "Deactivate" : "Activate"}
                             </Button>
-                          ) : null}
-                          <Button
-                            className="min-h-[40px] px-3 py-1.5 text-[0.85rem] md:min-h-0"
-                            disabled={savingId === p.id}
-                            onClick={() => toggleActive(p)}
-                          >
-                            {p.is_active ? "Deactivate" : "Activate"}
-                          </Button>
-                        </div>
+                          </div>
+                        </EditOnly>
                       </td>
                     </tr>
                   );
@@ -274,49 +279,51 @@ export default function ProductsPage() {
                   </tr>
                 ) : null}
               </tbody>
-              <tfoot>
-                <tr className="bg-canvas">
-                  <td className="px-4 py-3 text-ink-soft">New</td>
-                  <td className="px-4 py-3">
-                    <input
-                      className="field min-w-[10rem]"
-                      placeholder="Product name"
-                      value={newRow.name}
-                      onChange={(e) =>
-                        setNewRow((r) => ({ ...r, name: e.target.value }))
-                      }
-                    />
-                  </td>
-                  {PRODUCT_COST_FIELDS.map((f) => (
-                    <td key={f.key} className="px-4 py-3">
+              <EditOnly>
+                <tfoot>
+                  <tr className="bg-canvas">
+                    <td className="px-4 py-3 text-ink-soft">New</td>
+                    <td className="px-4 py-3">
                       <input
-                        type="number"
-                        step="0.01"
-                        className="field w-24 text-right"
-                        placeholder="0"
-                        value={editValue(newRow[f.key])}
+                        className="field min-w-[10rem]"
+                        placeholder="Product name"
+                        value={newRow.name}
                         onChange={(e) =>
-                          setNewRow((r) => ({
-                            ...r,
-                            [f.key]: numOrZero(e.target.value),
-                          }))
+                          setNewRow((r) => ({ ...r, name: e.target.value }))
                         }
                       />
                     </td>
-                  ))}
-                  <td className="px-4 py-3" />
-                  <td className="px-4 py-3 text-right">
-                    <Button
-                      variant="primary"
-                      className="min-h-[40px] px-3 py-1.5 text-[0.85rem] md:min-h-0"
-                      disabled={adding}
-                      onClick={addProduct}
-                    >
-                      Add product
-                    </Button>
-                  </td>
-                </tr>
-              </tfoot>
+                    {PRODUCT_COST_FIELDS.map((f) => (
+                      <td key={f.key} className="px-4 py-3">
+                        <input
+                          type="number"
+                          step="0.01"
+                          className="field w-24 text-right"
+                          placeholder="0"
+                          value={editValue(newRow[f.key])}
+                          onChange={(e) =>
+                            setNewRow((r) => ({
+                              ...r,
+                              [f.key]: numOrZero(e.target.value),
+                            }))
+                          }
+                        />
+                      </td>
+                    ))}
+                    <td className="px-4 py-3" />
+                    <td className="px-4 py-3 text-right">
+                      <Button
+                        variant="primary"
+                        className="min-h-[40px] px-3 py-1.5 text-[0.85rem] md:min-h-0"
+                        disabled={adding}
+                        onClick={addProduct}
+                      >
+                        Add product
+                      </Button>
+                    </td>
+                  </tr>
+                </tfoot>
+              </EditOnly>
             </table>
           </div>
         </Card>

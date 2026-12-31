@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { FileSpreadsheet, FilePen, Archive, Package } from "lucide-react";
+import { EditOnly } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
 import { loadSheetTotals, type SheetTotal } from "@/lib/sheetTotals";
 import { formatMoney, formatDate, serial } from "@/lib/format";
@@ -80,9 +81,11 @@ export default function DashboardPage() {
         title="Welcome back"
         description="A quick read on every costing you are keeping track of."
       >
-        <ButtonLink href="/costing-hub/sheets/new" variant="primary">
-          New cost sheet
-        </ButtonLink>
+        <EditOnly>
+          <ButtonLink href="/costing-hub/sheets/new" variant="primary">
+            New cost sheet
+          </ButtonLink>
+        </EditOnly>
       </PageHeader>
 
       {error ? <ErrorNote message={error} /> : null}
@@ -146,9 +149,11 @@ export default function DashboardPage() {
                   title="No cost sheets yet"
                   description="Create your first cost sheet to start pricing an order."
                   action={
-                    <ButtonLink href="/costing-hub/sheets/new" variant="primary">
-                      New cost sheet
-                    </ButtonLink>
+                    <EditOnly>
+                      <ButtonLink href="/costing-hub/sheets/new" variant="primary">
+                        New cost sheet
+                      </ButtonLink>
+                    </EditOnly>
                   }
                 />
               ) : (

@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useParams } from "next/navigation";
+import { EditOnly, useAuth } from "@/lib/auth";
 import { downloadReportExcel } from "@/lib/ledgersExcel";
 import { employeeEntries, employeeLabel, useEmployeeLedgerSource } from "@/lib/employeeLedger";
 import { buildLedger, fmtAmt, fmtBal, inPeriod, ledgerTable, periodFor, periodLabel, round2, type Period } from "@/lib/ledgers";
@@ -10,6 +11,7 @@ import { ExportButtons, PeriodFilter, PrintReport, ReportTableView } from "@/com
 
 /** One employee's own ledger. Every row has a pencil that opens its source entry for editing. */
 export default function EmployeeLedgerPage() {
+  const { can } = useAuth();
   const params = useParams<{ id: string }>();
   const { src, error } = useEmployeeLedgerSource();
   const [period, setPeriod] = useState<Period>(periodFor("this_fy"));
@@ -76,8 +78,10 @@ export default function EmployeeLedgerPage() {
                     ])
                   }
                 >
-                  <ButtonLink href="/attendance-salary/advances">Advances</ButtonLink>
-                  <ButtonLink href="/ledgers/vouchers">New payment voucher</ButtonLink>
+                  {can("salary", "view") ? <ButtonLink href="/attendance-salary/advances">Advances</ButtonLink> : null}
+                  <EditOnly>
+                    <ButtonLink href="/ledgers/vouchers">New payment voucher</ButtonLink>
+                  </EditOnly>
                 </ExportButtons>
               }
             />

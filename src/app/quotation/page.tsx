@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Plus, Printer, X } from "lucide-react";
-import { useAuth } from "@/lib/auth";
+import { EditOnly, useAuth } from "@/lib/auth";
 import { todayIso } from "@/lib/attendanceSalary";
 import { Button, Card, Field } from "@/components/ui";
 import { PRICE_TERMS, QuotationDocument, priceText, toNum, type PriceTerm } from "@/components/QuotationDocument";
@@ -25,7 +25,8 @@ const emptyRow = (id: number): ManualRow => ({ id, item: "", size: "", fabric: "
  * insurance are added into each price and never shown separately.
  */
 export default function ManualQuotationPage() {
-  const { role } = useAuth();
+  const { can } = useAuth();
+  const allowed = can("quotation", "view");
   const [customer, setCustomer] = useState("");
   const [contact, setContact] = useState("");
   const [dateText, setDateText] = useState(todayIso);
@@ -38,7 +39,7 @@ export default function ManualQuotationPage() {
   const [insurance, setInsurance] = useState("0");
   const [rows, setRows] = useState<ManualRow[]>([emptyRow(1)]);
 
-  if (role !== "owner") return null;
+  if (!allowed) return null;
 
   const usesFreight = term !== "FOB";
   const currency = currencyChoice === "Other" ? otherCurrency.trim() || "currency" : currencyChoice;
@@ -178,22 +179,26 @@ export default function ManualQuotationPage() {
                     />
                   </td>
                   <td className="p-1">
-                    <Button
-                      variant="ghost"
-                      className="px-2.5 text-danger-ink"
-                      onClick={() => setRows((list) => list.filter((x) => x.id !== r.id))}
-                    >
-                      <X size={15} /> Remove
-                    </Button>
+                    <EditOnly>
+                      <Button
+                        variant="ghost"
+                        className="px-2.5 text-danger-ink"
+                        onClick={() => setRows((list) => list.filter((x) => x.id !== r.id))}
+                      >
+                        <X size={15} /> Remove
+                      </Button>
+                    </EditOnly>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-        <Button className="mt-3" onClick={() => setRows((list) => [...list, emptyRow(Math.max(0, ...list.map((r) => r.id)) + 1)])}>
-          <Plus size={16} /> Add row
-        </Button>
+        <EditOnly>
+          <Button className="mt-3" onClick={() => setRows((list) => [...list, emptyRow(Math.max(0, ...list.map((r) => r.id)) + 1)])}>
+            <Plus size={16} /> Add row
+          </Button>
+        </EditOnly>
       </Card>
 
       <QuotationDocument

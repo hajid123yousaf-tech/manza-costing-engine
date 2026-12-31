@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Settings } from "lucide-react";
+import { EditOnly } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
 import { fetchCompanyPolicy, formatTime12, fromTimeInputValue, toTimeInputValue } from "@/lib/attendanceSalary";
 import { formatNumber } from "@/lib/format";
@@ -93,12 +94,14 @@ export function CompanyPolicyCard() {
     <Card className="p-6">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-[1.125rem] font-bold italic text-ink">Company Duty Time Rules</h2>
-        {!editing ? (
-          <Button onClick={startEdit} className="gap-1.5">
-            <Settings size={16} />
-            Edit Policy
-          </Button>
-        ) : null}
+        <EditOnly>
+          {!editing ? (
+            <Button onClick={startEdit} className="gap-1.5">
+              <Settings size={16} />
+              Edit Policy
+            </Button>
+          ) : null}
+        </EditOnly>
       </div>
 
       {error ? <ErrorNote message={error} /> : null}

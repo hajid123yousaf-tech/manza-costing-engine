@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { History, Pencil, RotateCcw, X } from "lucide-react";
+import { EditOnly } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
 import { clearVoucherCache, useLedgerData, type LedgerData } from "@/lib/ledgersData";
 import { downloadReportExcel } from "@/lib/ledgersExcel";
@@ -350,17 +351,19 @@ export default function VouchersPage() {
     <>
       <div className="print:hidden">
         <PageHeader title="Vouchers" description="Every bill, payment, debit note, expense, receipt and transfer.">
-          {!form ? (
-            <Button
-              variant="primary"
-              onClick={() => {
-                setNotice(null);
-                setForm(blankForm());
-              }}
-            >
-              New voucher
-            </Button>
-          ) : null}
+          <EditOnly>
+            {!form ? (
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setNotice(null);
+                  setForm(blankForm());
+                }}
+              >
+                New voucher
+              </Button>
+            ) : null}
+          </EditOnly>
         </PageHeader>
 
         {error ? <ErrorNote message={error} /> : null}
@@ -370,17 +373,19 @@ export default function VouchersPage() {
           error ? null : <Spinner label="Loading vouchers…" />
         ) : (
           <>
-            {form ? (
-              <VoucherForm
-                form={form}
-                setForm={setForm}
-                data={data}
-                L={L}
-                saving={saving}
-                onSave={save}
-                onCancel={closeForm}
-              />
-            ) : null}
+            <EditOnly>
+              {form ? (
+                <VoucherForm
+                  form={form}
+                  setForm={setForm}
+                  data={data}
+                  L={L}
+                  saving={saving}
+                  onSave={save}
+                  onCancel={closeForm}
+                />
+              ) : null}
+            </EditOnly>
 
             <Card className="mb-5 p-5">
               <div className="flex flex-col gap-4">
@@ -509,29 +514,31 @@ export default function VouchersPage() {
                               </div>
                             ) : (
                               <div className="flex justify-end gap-1">
-                                {!isVoid ? (
-                                  <>
-                                    <Button
-                                      variant="ghost"
-                                      className="px-2.5"
-                                      title="Edit"
-                                      onClick={() => {
-                                        setNotice(null);
-                                        setForm(formFromVoucher(v));
-                                        window.scrollTo({ top: 0, behavior: "smooth" });
-                                      }}
-                                    >
-                                      <Pencil size={15} />
+                                <EditOnly>
+                                  {!isVoid ? (
+                                    <>
+                                      <Button
+                                        variant="ghost"
+                                        className="px-2.5"
+                                        title="Edit"
+                                        onClick={() => {
+                                          setNotice(null);
+                                          setForm(formFromVoucher(v));
+                                          window.scrollTo({ top: 0, behavior: "smooth" });
+                                        }}
+                                      >
+                                        <Pencil size={15} />
+                                      </Button>
+                                      <Button variant="ghost" className="px-2.5 text-danger-ink" onClick={() => { setVoidingId(v.id); setVoidReason(""); }}>
+                                        Void
+                                      </Button>
+                                    </>
+  ) : (
+                                    <Button variant="ghost" className="px-2.5" title="Restore (un-void)" onClick={() => restore(v)}>
+                                      <RotateCcw size={15} />
                                     </Button>
-                                    <Button variant="ghost" className="px-2.5 text-danger-ink" onClick={() => { setVoidingId(v.id); setVoidReason(""); }}>
-                                      Void
-                                    </Button>
-                                  </>
-) : (
-                                  <Button variant="ghost" className="px-2.5" title="Restore (un-void)" onClick={() => restore(v)}>
-                                    <RotateCcw size={15} />
-                                  </Button>
-                                )}
+                                  )}
+                                </EditOnly>
                                 <Button variant="ghost" className="px-2.5" title="History" onClick={() => setHistoryFor(v)}>
                                   <History size={15} />
                                 </Button>

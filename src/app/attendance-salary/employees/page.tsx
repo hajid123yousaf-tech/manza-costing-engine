@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { EditOnly } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
 import { fetchCompanyPolicy, formatTime12, fromTimeInputValue, toTimeInputValue } from "@/lib/attendanceSalary";
 import {
@@ -200,9 +201,11 @@ export default function EmployeesPage() {
           />
           Show inactive
         </label>
-        <Button variant="primary" onClick={() => setShowAdd((s) => !s)}>
-          {showAdd ? "Close" : "Add employee"}
-        </Button>
+        <EditOnly>
+          <Button variant="primary" onClick={() => setShowAdd((s) => !s)}>
+            {showAdd ? "Close" : "Add employee"}
+          </Button>
+        </EditOnly>
       </PageHeader>
 
       {error ? <ErrorNote message={error} /> : null}
@@ -545,25 +548,27 @@ export default function EmployeesPage() {
                         )}
                       </td>
                       <td className="px-4 py-2">
-                        <div className="flex items-center justify-end gap-2">
-                          {isDirty(e.id) ? (
+                        <EditOnly>
+                          <div className="flex items-center justify-end gap-2">
+                            {isDirty(e.id) ? (
+                              <Button
+                                variant="primary"
+                                className="min-h-[40px] px-3 py-1.5 text-[0.85rem] md:min-h-0"
+                                disabled={savingId === e.id}
+                                onClick={() => saveRow(e)}
+                              >
+                                Save
+                              </Button>
+                            ) : null}
                             <Button
-                              variant="primary"
                               className="min-h-[40px] px-3 py-1.5 text-[0.85rem] md:min-h-0"
                               disabled={savingId === e.id}
-                              onClick={() => saveRow(e)}
+                              onClick={() => toggleActive(e)}
                             >
-                              Save
+                              {e.is_active ? "Deactivate" : "Activate"}
                             </Button>
-                          ) : null}
-                          <Button
-                            className="min-h-[40px] px-3 py-1.5 text-[0.85rem] md:min-h-0"
-                            disabled={savingId === e.id}
-                            onClick={() => toggleActive(e)}
-                          >
-                            {e.is_active ? "Deactivate" : "Activate"}
-                          </Button>
-                        </div>
+                          </div>
+                        </EditOnly>
                       </td>
                     </tr>
                   );

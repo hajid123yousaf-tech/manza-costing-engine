@@ -14,6 +14,7 @@ import {
   Users,
   Wallet,
 } from "lucide-react";
+import { EditOnly } from "@/lib/auth";
 import { useLedgerData } from "@/lib/ledgersData";
 import {
   bankBalance,
@@ -78,9 +79,11 @@ export default function LedgersDashboard() {
   return (
     <div>
       <PageHeader title="Ledgers" description="Supplier payables, cash, bank and expense books in one place.">
-        <ButtonLink href="/ledgers/vouchers" variant="primary">
-          New voucher
-        </ButtonLink>
+        <EditOnly>
+          <ButtonLink href="/ledgers/vouchers" variant="primary">
+            New voucher
+          </ButtonLink>
+        </EditOnly>
       </PageHeader>
 
       {error ? <ErrorNote message={error} /> : null}

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
+import { EditOnly } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
 import { sortCurrencyCodes, type CurrencyCode, type ExchangeRate } from "@/lib/types";
 import { formatDateTime } from "@/lib/format";
@@ -196,13 +197,15 @@ export function ExchangeRatesPanel({
             <p className="text-[0.82rem] text-ink-soft">
               How many rupees one unit of each currency is worth.
             </p>
-            <Button
-              variant="secondary"
-              className="min-h-[40px] px-3 py-1.5 text-[0.8rem] md:min-h-0"
-              onClick={() => setAddingOpen((v) => !v)}
-            >
-              {addingOpen ? "Cancel" : "+ Add currency"}
-            </Button>
+            <EditOnly>
+              <Button
+                variant="secondary"
+                className="min-h-[40px] px-3 py-1.5 text-[0.8rem] md:min-h-0"
+                onClick={() => setAddingOpen((v) => !v)}
+              >
+                {addingOpen ? "Cancel" : "+ Add currency"}
+              </Button>
+            </EditOnly>
           </div>
 
           {addingOpen ? (
@@ -296,63 +299,67 @@ export function ExchangeRatesPanel({
                           }))
                         }
                       />
-                      {!fixed ? (
-                        <Button
-                          variant={dirty ? "primary" : "secondary"}
-                          className="min-h-[36px] px-2.5 py-1.5 text-[0.78rem] md:min-h-0"
-                          disabled={!dirty || savingCode === r.currency_code}
-                          onClick={() => save(r.currency_code)}
-                        >
-                          Save
-                        </Button>
-                      ) : null}
+                      <EditOnly>
+                        {!fixed ? (
+                          <Button
+                            variant={dirty ? "primary" : "secondary"}
+                            className="min-h-[36px] px-2.5 py-1.5 text-[0.78rem] md:min-h-0"
+                            disabled={!dirty || savingCode === r.currency_code}
+                            onClick={() => save(r.currency_code)}
+                          >
+                            Save
+                          </Button>
+                        ) : null}
+                      </EditOnly>
                     </div>
 
                     <p className="mt-2 text-[0.72rem] text-ink-soft">
                       Updated {formatDateTime(r.updated_at)}
                     </p>
 
-                    {!fixed ? (
-                      <div className="mt-2 border-t border-hairline pt-2">
-                        {confirming ? (
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-[0.76rem] text-ink-soft">
-                              Remove?
-                            </span>
-                            <Button
-                              variant="danger"
-                              className="min-h-[36px] px-2.5 py-1 text-[0.76rem] md:min-h-0"
-                              disabled={removingCode === r.currency_code}
-                              onClick={() => removeCurrency(r.currency_code)}
+                    <EditOnly>
+                      {!fixed ? (
+                        <div className="mt-2 border-t border-hairline pt-2">
+                          {confirming ? (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-[0.76rem] text-ink-soft">
+                                Remove?
+                              </span>
+                              <Button
+                                variant="danger"
+                                className="min-h-[36px] px-2.5 py-1 text-[0.76rem] md:min-h-0"
+                                disabled={removingCode === r.currency_code}
+                                onClick={() => removeCurrency(r.currency_code)}
+                              >
+                                {removingCode === r.currency_code
+                                  ? "Removing…"
+                                  : "Yes, remove"}
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                className="min-h-[36px] px-2.5 py-1 text-[0.76rem] md:min-h-0"
+                                onClick={() => setConfirmRemoveCode(null)}
+                              >
+                                Cancel
+                              </Button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              className={cn(
+                                "min-h-[36px] text-[0.76rem] font-medium text-danger-ink hover:underline",
+                              )}
+                              onClick={() => {
+                                setRemoveNotice(null);
+                                setConfirmRemoveCode(r.currency_code);
+                              }}
                             >
-                              {removingCode === r.currency_code
-                                ? "Removing…"
-                                : "Yes, remove"}
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              className="min-h-[36px] px-2.5 py-1 text-[0.76rem] md:min-h-0"
-                              onClick={() => setConfirmRemoveCode(null)}
-                            >
-                              Cancel
-                            </Button>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            className={cn(
-                              "min-h-[36px] text-[0.76rem] font-medium text-danger-ink hover:underline",
-                            )}
-                            onClick={() => {
-                              setRemoveNotice(null);
-                              setConfirmRemoveCode(r.currency_code);
-                            }}
-                          >
-                            Remove currency
-                          </button>
-                        )}
-                      </div>
-                    ) : null}
+                              Remove currency
+                            </button>
+                          )}
+                        </div>
+                      ) : null}
+                    </EditOnly>
                   </Card>
                 );
               })}

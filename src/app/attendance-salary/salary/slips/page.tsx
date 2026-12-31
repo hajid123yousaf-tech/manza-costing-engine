@@ -46,7 +46,8 @@ const pkr = (n: number) => formatMoney(n, "PKR");
  * generation uses.
  */
 export default function SalarySlipsPage() {
-  const { role } = useAuth();
+  const { can } = useAuth();
+  const allowed = can("salary", "view");
   const [monthInput, setMonthInput] = useState<string | null>(null);
   const [employeeId, setEmployeeId] = useState<string | null>(null);
   const [data, setData] = useState<Loaded | null>(null);
@@ -63,7 +64,7 @@ export default function SalarySlipsPage() {
   }, []);
 
   useEffect(() => {
-    if (!monthInput || (role !== "owner" && role !== "payroll")) return;
+    if (!monthInput || !allowed) return;
     const periodDate = monthInputToPeriod(monthInput);
     void (async () => {
       const { start, end } = monthRange(periodDate);
@@ -134,14 +135,14 @@ export default function SalarySlipsPage() {
       slips.sort((a, b) => a.employee.employee_code - b.employee.employee_code);
       setData({ period, slips });
     })();
-  }, [monthInput, role]);
+  }, [monthInput, allowed]);
 
   const shown = useMemo(
     () => (data ? (employeeId ? data.slips.filter((s) => s.employee.id === employeeId) : data.slips) : []),
     [data, employeeId],
   );
 
-  if (role !== "owner" && role !== "payroll") return null;
+  if (!allowed) return null;
   const periodDate = monthInput ? monthInputToPeriod(monthInput) : null;
   const backHref = `/attendance-salary/salary${monthInput ? `?month=${monthInput}` : ""}`;
 

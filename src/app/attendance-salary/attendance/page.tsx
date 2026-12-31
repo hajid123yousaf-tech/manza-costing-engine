@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { EditOnly } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
 import {
   compactPrintFontSize,
@@ -485,13 +486,15 @@ export default function AttendancePage() {
               </tbody>
             </table>
           </div>
-          {employees.length > 0 ? (
-            <div className="flex justify-end border-t border-hairline px-4 py-3">
-              <Button variant="primary" disabled={saving} onClick={saveAll}>
-                {saving ? "Saving…" : "Save attendance"}
-              </Button>
-            </div>
-          ) : null}
+          <EditOnly>
+            {employees.length > 0 ? (
+              <div className="flex justify-end border-t border-hairline px-4 py-3">
+                <Button variant="primary" disabled={saving} onClick={saveAll}>
+                  {saving ? "Saving…" : "Save attendance"}
+                </Button>
+              </div>
+            ) : null}
+          </EditOnly>
         </Card>
       )}
       </div>

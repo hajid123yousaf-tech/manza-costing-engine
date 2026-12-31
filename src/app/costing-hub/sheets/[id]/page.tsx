@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
+import { EditOnly } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
 import {
   computeSizeCost,
@@ -984,13 +985,15 @@ export default function CostSheetEditorPage() {
         <div className="flex flex-wrap items-center gap-3 print:hidden">
           {!isNew ? (
             <>
-              <Button
-                onClick={handleDuplicate}
-                disabled={duplicating}
-                className="min-h-[44px] px-3 py-1.5 text-[0.85rem] md:min-h-0"
-              >
-                {duplicating ? "Duplicating…" : "Duplicate"}
-              </Button>
+              <EditOnly>
+                <Button
+                  onClick={handleDuplicate}
+                  disabled={duplicating}
+                  className="min-h-[44px] px-3 py-1.5 text-[0.85rem] md:min-h-0"
+                >
+                  {duplicating ? "Duplicating…" : "Duplicate"}
+                </Button>
+              </EditOnly>
               <div
                 className="inline-flex gap-1 rounded-full border border-hairline bg-surface p-1 print:hidden"
                 role="group"
@@ -1152,12 +1155,14 @@ export default function CostSheetEditorPage() {
                       </option>
                     ))}
                   </select>
-                  <Button
-                    onClick={() => addFabric(cat.type)}
-                    className="min-h-[44px] px-3 py-1.5 text-[0.85rem] print:hidden md:min-h-0"
-                  >
-                    Add row
-                  </Button>
+                  <EditOnly>
+                    <Button
+                      onClick={() => addFabric(cat.type)}
+                      className="min-h-[44px] px-3 py-1.5 text-[0.85rem] print:hidden md:min-h-0"
+                    >
+                      Add row
+                    </Button>
+                  </EditOnly>
                 </div>
               }
             />
@@ -1211,12 +1216,14 @@ export default function CostSheetEditorPage() {
                           />
                         </td>
                         <td className="py-2 text-right print:hidden">
-                          <button
-                            onClick={() => removeFabric(rm.id)}
-                            className="min-h-[40px] rounded-lg border border-hairline px-2.5 py-1.5 text-[0.82rem] text-ink-soft hover:bg-canvas md:min-h-0"
-                          >
-                            Remove
-                          </button>
+                          <EditOnly>
+                            <button
+                              onClick={() => removeFabric(rm.id)}
+                              className="min-h-[40px] rounded-lg border border-hairline px-2.5 py-1.5 text-[0.82rem] text-ink-soft hover:bg-canvas md:min-h-0"
+                            >
+                              Remove
+                            </button>
+                          </EditOnly>
                         </td>
                       </tr>
                     ))}
@@ -1296,66 +1303,70 @@ export default function CostSheetEditorPage() {
                   >
                     <span className="inline-flex items-center gap-1.5">
                       {s.name}
-                      <button
-                        onClick={() => startEditSize(s)}
-                        className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded border border-hairline text-[0.7rem] text-ink-soft hover:bg-surface print:hidden md:min-h-0 md:min-w-0 md:px-1"
-                        aria-label={`Edit ${s.name}`}
-                        title="Rename or deactivate"
-                      >
-                        Edit
-                      </button>
+                      <EditOnly>
+                        <button
+                          onClick={() => startEditSize(s)}
+                          className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded border border-hairline text-[0.7rem] text-ink-soft hover:bg-surface print:hidden md:min-h-0 md:min-w-0 md:px-1"
+                          aria-label={`Edit ${s.name}`}
+                          title="Rename or deactivate"
+                        >
+                          Edit
+                        </button>
+                      </EditOnly>
                     </span>
                   </th>
                 ))}
                 <th className="border border-hairline bg-canvas px-3 py-2 text-left print:hidden">
-                  {addingSize ? (
-                    <span className="flex flex-wrap items-center gap-1">
-                      <input
-                        className="field w-28"
-                        placeholder="Size name"
-                        value={newSizeName}
-                        onChange={(e) => setNewSizeName(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") addSizeInline();
-                          if (e.key === "Escape") {
+                  <EditOnly>
+                    {addingSize ? (
+                      <span className="flex flex-wrap items-center gap-1">
+                        <input
+                          className="field w-28"
+                          placeholder="Size name"
+                          value={newSizeName}
+                          onChange={(e) => setNewSizeName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") addSizeInline();
+                            if (e.key === "Escape") {
+                              setAddingSize(false);
+                              setNewSizeName("");
+                            }
+                          }}
+                        />
+                        <Button
+                          variant="primary"
+                          className="min-h-[40px] px-2 py-1 text-[0.78rem] md:min-h-0"
+                          disabled={savingSize || !newSizeName.trim()}
+                          onClick={addSizeInline}
+                        >
+                          Add
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          className="min-h-[40px] min-w-[40px] px-2 py-1 text-[0.78rem] md:min-h-0 md:min-w-0"
+                          onClick={() => {
                             setAddingSize(false);
                             setNewSizeName("");
-                          }
-                        }}
-                      />
-                      <Button
-                        variant="primary"
-                        className="min-h-[40px] px-2 py-1 text-[0.78rem] md:min-h-0"
-                        disabled={savingSize || !newSizeName.trim()}
-                        onClick={addSizeInline}
+                          }}
+                        >
+                          ×
+                        </Button>
+                      </span>
+                    ) : (
+                      <button
+                        onClick={() => setAddingSize(true)}
+                        disabled={isNew}
+                        title={
+                          isNew
+                            ? "Save the cost sheet first, then add sizes."
+                            : undefined
+                        }
+                        className="min-h-[40px] rounded-lg border border-hairline px-2.5 py-1 text-[0.8rem] font-medium text-ink-soft hover:bg-surface disabled:opacity-40 disabled:hover:bg-transparent md:min-h-0"
                       >
-                        Add
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        className="min-h-[40px] min-w-[40px] px-2 py-1 text-[0.78rem] md:min-h-0 md:min-w-0"
-                        onClick={() => {
-                          setAddingSize(false);
-                          setNewSizeName("");
-                        }}
-                      >
-                        ×
-                      </Button>
-                    </span>
-                  ) : (
-                    <button
-                      onClick={() => setAddingSize(true)}
-                      disabled={isNew}
-                      title={
-                        isNew
-                          ? "Save the cost sheet first, then add sizes."
-                          : undefined
-                      }
-                      className="min-h-[40px] rounded-lg border border-hairline px-2.5 py-1 text-[0.8rem] font-medium text-ink-soft hover:bg-surface disabled:opacity-40 disabled:hover:bg-transparent md:min-h-0"
-                    >
-                      + Add size
-                    </button>
-                  )}
+                        + Add size
+                      </button>
+                    )}
+                  </EditOnly>
                 </th>
               </tr>
             </thead>
@@ -1423,109 +1434,115 @@ export default function CostSheetEditorPage() {
         />
 
         {/* Fetch from product */}
-        <div className="mb-4 rounded-xl border border-hairline bg-canvas p-4 print:hidden">
-          <p className="mb-2 text-[0.82rem] font-medium text-ink">
-            Fetch from product
-          </p>
-          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
-            <label className="block w-full sm:w-auto">
-              <span className="mb-1.5 block text-[0.78rem] text-ink-soft">
-                Search
-              </span>
-              <input
-                className="field w-full sm:w-48"
-                value={productSearch}
-                onChange={(e) => setProductSearch(e.target.value)}
-                placeholder="Filter by name"
-              />
-            </label>
-            <label className="block w-full sm:w-auto">
-              <span className="mb-1.5 block text-[0.78rem] text-ink-soft">
-                Product
-              </span>
-              <select
-                className="field w-full sm:w-56"
-                value={selectedProductId}
-                onChange={(e) => setSelectedProductId(e.target.value)}
-              >
-                <option value="">
-                  {products.length === 0
-                    ? "No active products"
-                    : "Select a product…"}
-                </option>
-                {filteredProducts.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
+        <EditOnly>
+          <div className="mb-4 rounded-xl border border-hairline bg-canvas p-4 print:hidden">
+            <p className="mb-2 text-[0.82rem] font-medium text-ink">
+              Fetch from product
+            </p>
+            <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
+              <label className="block w-full sm:w-auto">
+                <span className="mb-1.5 block text-[0.78rem] text-ink-soft">
+                  Search
+                </span>
+                <input
+                  className="field w-full sm:w-48"
+                  value={productSearch}
+                  onChange={(e) => setProductSearch(e.target.value)}
+                  placeholder="Filter by name"
+                />
+              </label>
+              <label className="block w-full sm:w-auto">
+                <span className="mb-1.5 block text-[0.78rem] text-ink-soft">
+                  Product
+                </span>
+                <select
+                  className="field w-full sm:w-56"
+                  value={selectedProductId}
+                  onChange={(e) => setSelectedProductId(e.target.value)}
+                >
+                  <option value="">
+                    {products.length === 0
+                      ? "No active products"
+                      : "Select a product…"}
                   </option>
-                ))}
-              </select>
-            </label>
-            <Button
-              onClick={fetchFromProduct}
-              className="min-h-[44px] w-full px-3 py-2 text-[0.85rem] sm:w-auto md:min-h-0"
-              disabled={!selectedProductId}
-            >
-              Fetch Cutting / Stitching / Threading / Packing
-            </Button>
+                  {filteredProducts.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <Button
+                onClick={fetchFromProduct}
+                className="min-h-[44px] w-full px-3 py-2 text-[0.85rem] sm:w-auto md:min-h-0"
+                disabled={!selectedProductId}
+              >
+                Fetch Cutting / Stitching / Threading / Packing
+              </Button>
+            </div>
           </div>
-        </div>
+        </EditOnly>
 
         {/* Load from another sheet */}
-        <div className="mb-5 rounded-xl border border-hairline bg-canvas p-4 print:hidden">
-          <p className="mb-2 text-[0.82rem] font-medium text-ink">
-            Load from another sheet
-          </p>
-          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
-            <label className="block w-full sm:w-auto">
-              <span className="mb-1.5 block text-[0.78rem] text-ink-soft">
-                Search
-              </span>
-              <input
-                className="field w-full sm:w-48"
-                value={sheetSearch}
-                onChange={(e) => setSheetSearch(e.target.value)}
-                placeholder="Serial or title"
-              />
-            </label>
-            <label className="block w-full sm:w-auto">
-              <span className="mb-1.5 block text-[0.78rem] text-ink-soft">
-                Cost sheet
-              </span>
-              <select
-                className="field w-full sm:w-64"
-                value={loadFromSheetId}
-                onChange={(e) => setLoadFromSheetId(e.target.value)}
-              >
-                <option value="">
-                  {otherSheets.length === 0
-                    ? "No other sheets"
-                    : "Select a cost sheet…"}
-                </option>
-                {filteredSheets.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {serial(s.serial_number)} · {s.title || "Untitled"}
+        <EditOnly>
+          <div className="mb-5 rounded-xl border border-hairline bg-canvas p-4 print:hidden">
+            <p className="mb-2 text-[0.82rem] font-medium text-ink">
+              Load from another sheet
+            </p>
+            <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
+              <label className="block w-full sm:w-auto">
+                <span className="mb-1.5 block text-[0.78rem] text-ink-soft">
+                  Search
+                </span>
+                <input
+                  className="field w-full sm:w-48"
+                  value={sheetSearch}
+                  onChange={(e) => setSheetSearch(e.target.value)}
+                  placeholder="Serial or title"
+                />
+              </label>
+              <label className="block w-full sm:w-auto">
+                <span className="mb-1.5 block text-[0.78rem] text-ink-soft">
+                  Cost sheet
+                </span>
+                <select
+                  className="field w-full sm:w-64"
+                  value={loadFromSheetId}
+                  onChange={(e) => setLoadFromSheetId(e.target.value)}
+                >
+                  <option value="">
+                    {otherSheets.length === 0
+                      ? "No other sheets"
+                      : "Select a cost sheet…"}
                   </option>
-                ))}
-              </select>
-            </label>
-            <Button
-              onClick={loadItemsFromSheet}
-              className="min-h-[44px] w-full px-3 py-2 text-[0.85rem] sm:w-auto md:min-h-0"
-              disabled={!loadFromSheetId || loadingItems}
-            >
-              {loadingItems ? "Loading…" : "Load its value added items"}
-            </Button>
+                  {filteredSheets.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {serial(s.serial_number)} · {s.title || "Untitled"}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <Button
+                onClick={loadItemsFromSheet}
+                className="min-h-[44px] w-full px-3 py-2 text-[0.85rem] sm:w-auto md:min-h-0"
+                disabled={!loadFromSheetId || loadingItems}
+              >
+                {loadingItems ? "Loading…" : "Load its value added items"}
+              </Button>
+            </div>
           </div>
-        </div>
+        </EditOnly>
 
         <div className="mb-3 flex items-center justify-between">
           <h3 className="text-[0.95rem] font-semibold text-ink">Items</h3>
-          <Button
-            onClick={addItemRow}
-            className="min-h-[40px] px-3 py-1.5 text-[0.85rem] print:hidden md:min-h-0"
-          >
-            Add row
-          </Button>
+          <EditOnly>
+            <Button
+              onClick={addItemRow}
+              className="min-h-[40px] px-3 py-1.5 text-[0.85rem] print:hidden md:min-h-0"
+            >
+              Add row
+            </Button>
+          </EditOnly>
         </div>
 
         {items.length === 0 ? (
@@ -1556,24 +1573,26 @@ export default function CostSheetEditorPage() {
                     className="border-b border-hairline last:border-0"
                   >
                     <td className="py-2 pr-2 print:hidden">
-                      <div className="flex gap-1">
-                        <button
-                          onClick={() => moveItem(index, -1)}
-                          disabled={index === 0}
-                          className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded border border-hairline text-ink-soft hover:bg-canvas disabled:opacity-30 md:min-h-0 md:min-w-0 md:px-1.5"
-                          aria-label="Move up"
-                        >
-                          ↑
-                        </button>
-                        <button
-                          onClick={() => moveItem(index, 1)}
-                          disabled={index === items.length - 1}
-                          className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded border border-hairline text-ink-soft hover:bg-canvas disabled:opacity-30 md:min-h-0 md:min-w-0 md:px-1.5"
-                          aria-label="Move down"
-                        >
-                          ↓
-                        </button>
-                      </div>
+                      <EditOnly>
+                        <div className="flex gap-1">
+                          <button
+                            onClick={() => moveItem(index, -1)}
+                            disabled={index === 0}
+                            className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded border border-hairline text-ink-soft hover:bg-canvas disabled:opacity-30 md:min-h-0 md:min-w-0 md:px-1.5"
+                            aria-label="Move up"
+                          >
+                            ↑
+                          </button>
+                          <button
+                            onClick={() => moveItem(index, 1)}
+                            disabled={index === items.length - 1}
+                            className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded border border-hairline text-ink-soft hover:bg-canvas disabled:opacity-30 md:min-h-0 md:min-w-0 md:px-1.5"
+                            aria-label="Move down"
+                          >
+                            ↓
+                          </button>
+                        </div>
+                      </EditOnly>
                     </td>
                     <td className="py-2 pr-3">
                       <input
@@ -1679,12 +1698,14 @@ export default function CostSheetEditorPage() {
                       {it.source_item_id ? "Product" : "One-off"}
                     </td>
                     <td className="py-2 text-right print:hidden">
-                      <button
-                        onClick={() => removeItem(it.id)}
-                        className="min-h-[40px] rounded-lg border border-hairline px-2.5 py-1.5 text-[0.82rem] text-ink-soft hover:bg-canvas md:min-h-0"
-                      >
-                        Remove
-                      </button>
+                      <EditOnly>
+                        <button
+                          onClick={() => removeItem(it.id)}
+                          className="min-h-[40px] rounded-lg border border-hairline px-2.5 py-1.5 text-[0.82rem] text-ink-soft hover:bg-canvas md:min-h-0"
+                        >
+                          Remove
+                        </button>
+                      </EditOnly>
                     </td>
                   </tr>
                 ))}
@@ -1841,55 +1862,63 @@ export default function CostSheetEditorPage() {
       {/* Actions */}
       <div className="sticky bottom-20 -mx-4 border-t border-hairline bg-canvas/95 px-4 py-4 backdrop-blur print:hidden sm:-mx-6 sm:px-6 md:bottom-0 md:-mx-8 md:px-8">
         <div className="flex flex-wrap items-center gap-3">
-          <Button
-            variant="primary"
-            disabled={saving}
-            onClick={() => handleSave()}
-          >
-            {saving ? "Saving…" : isNew ? "Create cost sheet" : "Save"}
-          </Button>
-
-          {!isNew && status === "draft" ? (
-            <Button disabled={saving} onClick={() => handleSave("archived")}>
-              Archive
+          <EditOnly>
+            <Button
+              variant="primary"
+              disabled={saving}
+              onClick={() => handleSave()}
+            >
+              {saving ? "Saving…" : isNew ? "Create cost sheet" : "Save"}
             </Button>
-          ) : null}
+          </EditOnly>
 
-          {!isNew && status === "archived" ? (
-            <Button disabled={saving} onClick={() => handleSave("draft")}>
-              Restore to draft
-            </Button>
-          ) : null}
+          <EditOnly>
+            {!isNew && status === "draft" ? (
+              <Button disabled={saving} onClick={() => handleSave("archived")}>
+                Archive
+              </Button>
+            ) : null}
+          </EditOnly>
 
-          {!isNew && status === "draft" ? (
-            confirmingDelete ? (
-              <div className="flex items-center gap-2">
-                <span className="text-[0.88rem] text-ink-soft">
-                  Delete this cost sheet?
-                </span>
+          <EditOnly>
+            {!isNew && status === "archived" ? (
+              <Button disabled={saving} onClick={() => handleSave("draft")}>
+                Restore to draft
+              </Button>
+            ) : null}
+          </EditOnly>
+
+          <EditOnly>
+            {!isNew && status === "draft" ? (
+              confirmingDelete ? (
+                <div className="flex items-center gap-2">
+                  <span className="text-[0.88rem] text-ink-soft">
+                    Delete this cost sheet?
+                  </span>
+                  <Button
+                    variant="danger"
+                    disabled={saving}
+                    onClick={handleDelete}
+                  >
+                    Yes, delete
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    onClick={() => setConfirmingDelete(false)}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              ) : (
                 <Button
                   variant="danger"
-                  disabled={saving}
-                  onClick={handleDelete}
+                  onClick={() => setConfirmingDelete(true)}
                 >
-                  Yes, delete
+                  Delete
                 </Button>
-                <Button
-                  variant="ghost"
-                  onClick={() => setConfirmingDelete(false)}
-                >
-                  Cancel
-                </Button>
-              </div>
-            ) : (
-              <Button
-                variant="danger"
-                onClick={() => setConfirmingDelete(true)}
-              >
-                Delete
-              </Button>
-            )
-          ) : null}
+              )
+            ) : null}
+          </EditOnly>
 
           <span className="ml-auto text-[0.82rem] text-ink-soft">
             {isNew

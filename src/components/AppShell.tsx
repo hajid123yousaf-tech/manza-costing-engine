@@ -3,7 +3,7 @@
 import { useEffect, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { LogOut } from "lucide-react";
-import { AuthProvider, LOGIN_PATH, canAccess, homeFor, useAuth } from "@/lib/auth";
+import { AuthProvider, LOGIN_PATH, moduleFor, useAuth } from "@/lib/auth";
 import { Sidebar } from "./Sidebar";
 import { MobileTabBar } from "./MobileTabBar";
 import { Button, Card, Spinner } from "./ui";
@@ -17,17 +17,19 @@ export function AppShell({ children }: { children: ReactNode }) {
 }
 
 /**
- * Phase 1 access control (in the browser):
+ * Access control (in the browser; the database enforces the same permissions):
  *  - not logged in → /login
- *  - staff on any page but attendance → the attendance page
- *  - payroll outside Attendance & Salary → the Attendance & Salary home
- *  - logged in without a user_roles row → told to ask the owner
+ *  - no view access to the page's module → the first module the user can open
+ *  - no module at all, or no user_roles row → a "No access" page
+ *  - view access only → a "View only" notice above the page
  */
 function Gate({ children }: { children: ReactNode }) {
   const pathname = usePathname() || "/";
   const router = useRouter();
-  const { loading, session, role, roleError, signOut } = useAuth();
+  const { loading, session, role, roleError, can, canOpen, home, signOut } = useAuth();
   const onLogin = pathname === LOGIN_PATH;
+  const pageModule = moduleFor(pathname);
+  const viewOnly = !!pageModule && !can(pageModule, "edit");
 
   const target = loading
     ? null
@@ -35,22 +37,22 @@ function Gate({ children }: { children: ReactNode }) {
       ? onLogin
         ? null
         : `${LOGIN_PATH}?next=${encodeURIComponent(pathname)}`
-      : role && (onLogin || !canAccess(role, pathname))
-        ? homeFor(role)
+      : role && (onLogin || !canOpen(pathname))
+        ? home
         : null;
 
   useEffect(() => {
     if (!target) return;
-    // Just logged in: return to the page that sent them to /login, if their role allows it.
+    // Just logged in: return to the page that sent them to /login, if they may open it.
     if (onLogin && role) {
       const next = new URLSearchParams(window.location.search).get("next");
-      if (next && next.startsWith("/") && !next.startsWith("//") && next !== LOGIN_PATH && canAccess(role, next)) {
+      if (next && next.startsWith("/") && !next.startsWith("//") && next !== LOGIN_PATH && canOpen(next)) {
         router.replace(next);
         return;
       }
     }
     router.replace(target);
-  }, [target, router, onLogin, role]);
+  }, [target, router, onLogin, role, canOpen]);
 
   if (onLogin && !session && !loading) return <>{children}</>;
 
@@ -62,15 +64,15 @@ function Gate({ children }: { children: ReactNode }) {
     );
   }
 
-  if (!role) {
+  if (!role || !canOpen(pathname)) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-canvas px-4">
         <Card className="w-full max-w-md p-8 text-center">
-          <p className="text-[1.05rem] font-semibold text-ink">No access yet</p>
+          <p className="text-[1.05rem] font-semibold text-ink">No access</p>
           <p className="mt-2 text-[0.9rem] text-ink-soft">
             {roleError
               ? `Could not read your role: ${roleError}`
-              : `${session?.user.email ?? "This account"} has no role. Ask the owner to add you on the Users page.`}
+              : `${session?.user.email ?? "This account"} cannot open any module yet. Ask the owner to give you access on the Users page.`}
           </p>
           <div className="mt-5 flex justify-center">
             <Button onClick={() => void signOut()}>
@@ -95,6 +97,11 @@ function Gate({ children }: { children: ReactNode }) {
               <LogOut size={15} /> Logout
             </Button>
           </header>
+          {viewOnly ? (
+            <p className="mb-4 rounded-xl border border-hairline bg-surface px-4 py-2 text-[0.85rem] text-ink-soft print:hidden">
+              View only — you can look at this module but not change it.
+            </p>
+          ) : null}
           {children}
         </div>
       </main>

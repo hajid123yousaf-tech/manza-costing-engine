@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { EditOnly } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
 import { loadSheetTotals, type SheetTotal } from "@/lib/sheetTotals";
 import { duplicateSheet } from "@/lib/duplicateSheet";
@@ -92,9 +93,11 @@ export default function SheetsListPage() {
         title="Cost sheets"
         description="Every costing, newest first. Search by title or customer, or filter by status."
       >
-        <ButtonLink href="/costing-hub/sheets/new" variant="primary">
-          New cost sheet
-        </ButtonLink>
+        <EditOnly>
+          <ButtonLink href="/costing-hub/sheets/new" variant="primary">
+            New cost sheet
+          </ButtonLink>
+        </EditOnly>
       </PageHeader>
 
       {error ? <ErrorNote message={error} /> : null}
@@ -136,9 +139,11 @@ export default function SheetsListPage() {
           }
           action={
             sheets.length === 0 ? (
-              <ButtonLink href="/costing-hub/sheets/new" variant="primary">
-                New cost sheet
-              </ButtonLink>
+              <EditOnly>
+                <ButtonLink href="/costing-hub/sheets/new" variant="primary">
+                  New cost sheet
+                </ButtonLink>
+              </EditOnly>
             ) : undefined
           }
         />
@@ -191,16 +196,18 @@ export default function SheetsListPage() {
                         {formatDate(s.updated_at)}
                       </td>
                       <td className="px-5 py-3 text-right">
-                        <Button
-                          className="min-h-[40px] px-3 py-1.5 text-[0.82rem] md:min-h-0"
-                          disabled={dupId === s.id}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleDuplicate(s.id);
-                          }}
-                        >
-                          {dupId === s.id ? "Duplicating…" : "Duplicate"}
-                        </Button>
+                        <EditOnly>
+                          <Button
+                            className="min-h-[40px] px-3 py-1.5 text-[0.82rem] md:min-h-0"
+                            disabled={dupId === s.id}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDuplicate(s.id);
+                            }}
+                          >
+                            {dupId === s.id ? "Duplicating…" : "Duplicate"}
+                          </Button>
+                        </EditOnly>
                       </td>
                     </tr>
                   );

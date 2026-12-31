@@ -113,7 +113,8 @@ async function loadSheetQuote(sheetId: string, usdRate: number): Promise<QuotePr
  */
 export default function QuotationPage() {
   const { id } = useParams<{ id: string }>();
-  const { role } = useAuth();
+  const { can } = useAuth();
+  const allowed = can("costing", "view");
   const [usdRate, setUsdRate] = useState<number | null>(null);
   const [products, setProducts] = useState<QuoteProduct[] | null>(null);
   const [sheets, setSheets] = useState<{ id: string; serial_number: number; title: string }[]>([]);
@@ -129,7 +130,7 @@ export default function QuotationPage() {
   const validUntil = new Date(today.getFullYear(), today.getMonth(), today.getDate() + VALID_DAYS);
 
   useEffect(() => {
-    if (role !== "owner") return;
+    if (!allowed) return;
     void (async () => {
       const [rateRes, sheetsRes] = await Promise.all([
         supabase.from("exchange_rates").select("currency_code, rate_to_pkr"),
@@ -155,7 +156,7 @@ export default function QuotationPage() {
         setError(e instanceof Error ? e.message : "Cost sheet not found.");
       }
     })();
-  }, [id, role]);
+  }, [id, allowed]);
 
   async function addProduct(sheetId: string) {
     if (!sheetId || !usdRate) return;
@@ -174,7 +175,7 @@ export default function QuotationPage() {
     setProducts((list) => (list ?? []).map((p) => (p.sheetId === sheetId ? { ...p, ...patch } : p)));
   }
 
-  if (role !== "owner") return null;
+  if (!allowed) return null;
 
   const usesFreight = term !== "FOB";
   const rowKey = (p: QuoteProduct, r: QuoteRow) => `${p.sheetId}:${r.sizeId}`;

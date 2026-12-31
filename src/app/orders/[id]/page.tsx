@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { Plus, X } from "lucide-react";
 import { supabase } from "@/lib/supabase";
-import { useAuth } from "@/lib/auth";
+import { EditOnly, useAuth } from "@/lib/auth";
 import { todayIso } from "@/lib/attendanceSalary";
 import { formatMoney } from "@/lib/format";
 import { ORDER_STATUSES, orderTotal, type Order, type OrderItem, type OrderStatus } from "@/lib/orders";
@@ -54,7 +54,8 @@ export default function OrderPage() {
   const { id } = useParams<{ id: string }>();
   const isNew = id === "new";
   const router = useRouter();
-  const { role } = useAuth();
+  const { can } = useAuth();
+  const allowed = can("orders", "view");
   const [form, setForm] = useState<OrderForm | null>(null);
   const [items, setItems] = useState<ItemRow[]>([]);
   /** Ids of the item rows stored in the database, to find the removed ones on save. */
@@ -117,13 +118,13 @@ export default function OrderPage() {
   }, [id, isNew]);
 
   useEffect(() => {
-    if (role !== "owner") return;
+    if (!allowed) return;
     void (async () => {
       await load();
     })();
-  }, [load, role]);
+  }, [load, allowed]);
 
-  if (role !== "owner") return null;
+  if (!allowed) return null;
 
   const set = (patch: Partial<OrderForm>) => setForm((f) => (f ? { ...f, ...patch } : f));
   const patchItem = (key: number, patch: Partial<ItemRow>) =>
@@ -289,11 +290,11 @@ export default function OrderPage() {
                   ))}
                 </select>
               </Field>
-              <Field label="Status" hint={isNew ? undefined : "Saved as soon as you change it."}>
+              <Field label="Status" hint={isNew || !can("orders", "edit") ? undefined : "Saved as soon as you change it."}>
                 <select
                   className="field"
                   value={form.status}
-                  disabled={busy}
+                  disabled={busy || !can("orders", "edit")}
                   onChange={(e) => void changeStatus(e.target.value as OrderStatus)}
                 >
                   {ORDER_STATUSES.map((s) => (
@@ -370,13 +371,15 @@ export default function OrderPage() {
                         {formatMoney(orderTotal([r]), "USD")}
                       </td>
                       <td className="px-2 py-2 text-right">
-                        <Button
-                          variant="ghost"
-                          className="px-2.5 text-danger-ink"
-                          onClick={() => setItems((list) => list.filter((x) => x.key !== r.key))}
-                        >
-                          <X size={15} /> Remove
-                        </Button>
+                        <EditOnly>
+                          <Button
+                            variant="ghost"
+                            className="px-2.5 text-danger-ink"
+                            onClick={() => setItems((list) => list.filter((x) => x.key !== r.key))}
+                          >
+                            <X size={15} /> Remove
+                          </Button>
+                        </EditOnly>
                       </td>
                     </tr>
                   ))}
@@ -384,34 +387,40 @@ export default function OrderPage() {
               </table>
             </div>
             <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-              <Button onClick={() => setItems((list) => [...list, emptyItem(Math.max(0, ...list.map((r) => r.key)) + 1)])}>
-                <Plus size={16} /> Add row
-              </Button>
+              <EditOnly>
+                <Button onClick={() => setItems((list) => [...list, emptyItem(Math.max(0, ...list.map((r) => r.key)) + 1)])}>
+                  <Plus size={16} /> Add row
+                </Button>
+              </EditOnly>
               <p className="text-[1.05rem] font-bold text-ink">Total value: {formatMoney(orderTotal(items), "USD")}</p>
             </div>
           </Card>
 
           <div className="flex flex-wrap items-center justify-between gap-3">
-            {isNew ? (
-              <span />
-            ) : confirmingDelete ? (
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[0.9rem] text-ink">Delete this order and its items?</span>
-                <Button variant="danger" disabled={busy} onClick={() => void deleteOrder()}>
-                  Yes, delete
+            <EditOnly>
+              {isNew ? (
+                <span />
+              ) : confirmingDelete ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[0.9rem] text-ink">Delete this order and its items?</span>
+                  <Button variant="danger" disabled={busy} onClick={() => void deleteOrder()}>
+                    Yes, delete
+                  </Button>
+                  <Button variant="ghost" disabled={busy} onClick={() => setConfirmingDelete(false)}>
+                    Cancel
+                  </Button>
+                </div>
+              ) : (
+                <Button variant="danger" disabled={busy} onClick={() => setConfirmingDelete(true)}>
+                  Delete order
                 </Button>
-                <Button variant="ghost" disabled={busy} onClick={() => setConfirmingDelete(false)}>
-                  Cancel
-                </Button>
-              </div>
-            ) : (
-              <Button variant="danger" disabled={busy} onClick={() => setConfirmingDelete(true)}>
-                Delete order
+              )}
+            </EditOnly>
+            <EditOnly>
+              <Button variant="primary" disabled={busy} onClick={() => void save()}>
+                {busy ? "Saving…" : isNew ? "Create order" : "Save changes"}
               </Button>
-            )}
-            <Button variant="primary" disabled={busy} onClick={() => void save()}>
-              {busy ? "Saving…" : isNew ? "Create order" : "Save changes"}
-            </Button>
+            </EditOnly>
           </div>
         </>
       )}

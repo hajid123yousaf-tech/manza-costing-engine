@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { Download, Pencil, Printer } from "lucide-react";
+import { moduleFor, useAuth } from "@/lib/auth";
 import { Button, Card, cn } from "@/components/ui";
 import {
   fmtAmt,
@@ -211,7 +212,13 @@ export function ReportTableView({
   className?: string;
 }) {
   const entryRows = table.rows.filter((r) => r.kind !== "total").length;
-  const editable = table.rows.some((r) => r.editHref);
+  const { can } = useAuth();
+  /** An entry's source may sit in another module (salary, advances), so check that one. */
+  const canEditHref = (href: string) => {
+    const m = moduleFor(href.split("?")[0]);
+    return !!m && can(m, "edit");
+  };
+  const editable = table.rows.some((r) => r.editHref && canEditHref(r.editHref));
   const back = useHere();
   const withBack = (href: string) =>
     back && !href.includes("back=") ? `${href}${href.includes("?") ? "&" : "?"}back=${encodeURIComponent(back)}` : href;
@@ -269,7 +276,7 @@ export function ReportTableView({
                 ))}
                 {editable ? (
                   <td className="px-2 py-1.5 text-right">
-                    {row.editHref ? (
+                    {row.editHref && canEditHref(row.editHref) ? (
                       <Link
                         href={withBack(row.editHref)}
                         title="Edit this entry"

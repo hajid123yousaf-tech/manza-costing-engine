@@ -3,14 +3,39 @@
 import { useCallback, useEffect, useState } from "react";
 import { createClient } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
-import { useAuth, type Role, type UserRoleRow } from "@/lib/auth";
+import { MODULES, cleanPermissions, useAuth, type Level, type ModuleKey, type Permissions, type Role, type UserRoleRow } from "@/lib/auth";
 import { Button, Card, ErrorNote, Field, PageHeader, SectionHeading, Spinner, SuccessNote } from "@/components/ui";
 
-const ROLES: { value: Role; label: string }[] = [
-  { value: "staff", label: "Staff — attendance page only" },
-  { value: "payroll", label: "Payroll — Attendance & Salary" },
-  { value: "owner", label: "Owner — every module" },
+type Preset = "owner" | "staff" | "payroll" | "view" | "custom";
+
+const everything = (level: Level): Permissions => Object.fromEntries(MODULES.map((m) => [m.key, level]));
+
+/** Presets fill the grid; "Custom" keeps whatever the grid shows. */
+const PRESETS: { value: Preset; label: string; permissions?: Permissions }[] = [
+  { value: "owner", label: "Owner", permissions: everything("edit") },
+  { value: "staff", label: "Staff", permissions: { attendance: "edit" } },
+  { value: "payroll", label: "Payroll", permissions: { attendance: "edit", salary: "edit" } },
+  { value: "view", label: "View everything", permissions: everything("view") },
+  { value: "custom", label: "Custom" },
 ];
+
+interface Access {
+  preset: Preset;
+  permissions: Permissions;
+}
+
+const same = (a: Permissions, b: Permissions) => MODULES.every((m) => a[m.key] === b[m.key]);
+
+function accessOf(r: UserRoleRow): Access {
+  if (r.role === "owner") return { preset: "owner", permissions: everything("edit") };
+  const permissions = cleanPermissions(r.permissions);
+  const match = PRESETS.find((p) => p.value !== "owner" && p.permissions && same(p.permissions, permissions));
+  return { preset: match?.value ?? "custom", permissions };
+}
+
+/** "View everything" is stored as a custom role. */
+const roleOf = (preset: Preset): Role => (preset === "view" ? "custom" : preset);
+const presetLabel = (preset: Preset) => PRESETS.find((p) => p.value === preset)!.label;
 
 /**
  * A separate client that never stores a session, so signing up a new user
@@ -22,14 +47,17 @@ function signupClient() {
   });
 }
 
-/** Owner only (the app shell redirects staff away). Add users and set their role. */
+/** Owner only (the app shell redirects everyone else away). Add users and set what each can open. */
 export default function UsersPage() {
   const { session } = useAuth();
   const [rows, setRows] = useState<UserRoleRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [form, setForm] = useState<{ email: string; password: string; role: Role }>({ email: "", password: "", role: "staff" });
+  const [form, setForm] = useState<{ email: string; password: string; preset: Preset }>({ email: "", password: "", preset: "staff" });
+  /** Unsaved access changes, by user id. */
+  const [drafts, setDrafts] = useState<Record<string, Access>>({});
+  const [savingId, setSavingId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const { data, error: err } = await supabase.from("user_roles").select("*").order("email", { ascending: true });
@@ -57,7 +85,7 @@ export default function UsersPage() {
       return;
     }
     if (rows?.some((r) => r.email.toLowerCase() === email)) {
-      setError("That email already has a role. Change it in the list below.");
+      setError("That email is already added. Change its access in the list below.");
       return;
     }
     setBusy(true);
@@ -72,38 +100,66 @@ export default function UsersPage() {
     // Supabase returns a user with no identities when the email is already registered.
     if (data.user.identities && data.user.identities.length === 0) {
       setBusy(false);
-      setError("That email is already registered in Supabase Auth, so its id cannot be read here. Add its role from the Supabase dashboard.");
+      setError("That email is already registered in Supabase Auth, so its id cannot be read here. Add its access from the Supabase dashboard.");
       return;
     }
-    const { error: roleErr } = await supabase.from("user_roles").insert({ user_id: data.user.id, email, role: form.role });
+    const { error: roleErr } = await supabase.from("user_roles").insert({
+      user_id: data.user.id,
+      email,
+      role: roleOf(form.preset),
+      permissions: PRESETS.find((p) => p.value === form.preset)?.permissions ?? {},
+    });
     setBusy(false);
     if (roleErr) {
-      setError(`User created, but setting the role failed: ${roleErr.message}`);
+      setError(`User created, but setting the access failed: ${roleErr.message}`);
       return;
     }
     setNotice(
       data.session
-        ? `${email} added as ${form.role}. They can log in now.`
-        : `${email} added as ${form.role}. They must confirm their email before logging in.`,
+        ? `${email} added as ${presetLabel(form.preset)}. They can log in now.`
+        : `${email} added as ${presetLabel(form.preset)}. They must confirm their email before logging in.`,
     );
-    setForm({ email: "", password: "", role: "staff" });
+    setForm({ email: "", password: "", preset: "staff" });
     await load();
   }
 
-  async function changeRole(r: UserRoleRow, role: Role) {
-    if (r.user_id === session?.user.id && role !== "owner") {
+  function setAccess(userId: string, access: Access) {
+    setNotice(null);
+    setDrafts((d) => ({ ...d, [userId]: access }));
+  }
+
+  function setLevel(r: UserRoleRow, module: ModuleKey, level: Level | "") {
+    const permissions = { ...(drafts[r.user_id] ?? accessOf(r)).permissions };
+    if (level) permissions[module] = level;
+    else delete permissions[module];
+    setAccess(r.user_id, { preset: "custom", permissions });
+  }
+
+  async function saveAccess(r: UserRoleRow) {
+    const access = drafts[r.user_id];
+    if (!access) return;
+    if (r.user_id === session?.user.id && access.preset !== "owner") {
       setError("You cannot remove your own owner role.");
       return;
     }
+    setSavingId(r.user_id);
     setError(null);
     setNotice(null);
-    const { error: err } = await supabase.from("user_roles").update({ role }).eq("user_id", r.user_id);
+    // .single() turns an update that changed no row into an error.
+    const { error: err } = await supabase
+      .from("user_roles")
+      .update({ role: roleOf(access.preset), permissions: access.permissions })
+      .eq("user_id", r.user_id)
+      .select("user_id")
+      .single();
+    setSavingId(null);
     if (err) {
       setError(err.message);
       return;
     }
-    setNotice(`${r.email} is now ${role}.`);
     await load();
+    setDrafts((d) => Object.fromEntries(Object.entries(d).filter(([id]) => id !== r.user_id)));
+    setNotice(`Access saved for ${r.email}. It applies the next time they open or refresh the app.`);
   }
 
   return (
@@ -133,9 +189,9 @@ export default function UsersPage() {
               onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))}
             />
           </Field>
-          <Field label="Role">
-            <select className="field" value={form.role} onChange={(e) => setForm((f) => ({ ...f, role: e.target.value as Role }))}>
-              {ROLES.map((r) => (
+          <Field label="Access" hint={form.preset === "custom" ? "Starts with no access. Set it in the list below." : undefined}>
+            <select className="field" value={form.preset} onChange={(e) => setForm((f) => ({ ...f, preset: e.target.value as Preset }))}>
+              {PRESETS.map((r) => (
                 <option key={r.value} value={r.value}>
                   {r.label}
                 </option>
@@ -150,54 +206,73 @@ export default function UsersPage() {
         </div>
       </Card>
 
-      <SectionHeading title="Users and roles" />
+      <SectionHeading title="Users and access" description="Choose a preset or set each module, then save." />
       {!rows ? (
         error ? null : <Spinner label="Loading users…" />
       ) : (
-        <Card className="overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-[0.92rem]">
-              <thead>
-                <tr className="border-b border-hairline text-[0.8rem] font-medium text-ink-soft">
-                  <th className="px-4 py-3 font-medium">Email</th>
-                  <th className="px-4 py-3 font-medium">Role</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r) => (
-                  <tr key={r.user_id} className="border-b border-hairline last:border-0">
-                    <td className="px-4 py-2 font-medium text-ink">
-                      {r.email}
-                      {r.user_id === session?.user.id ? <span className="ml-2 text-[0.8rem] font-normal text-ink-soft">(you)</span> : null}
-                    </td>
-                    <td className="px-4 py-2">
+        <div className="flex flex-col gap-4">
+          {rows.map((r) => {
+            const access = drafts[r.user_id] ?? accessOf(r);
+            const isSelf = r.user_id === session?.user.id;
+            return (
+              <Card key={r.user_id} className="p-5">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                  <p className="min-w-0 break-all font-medium text-ink">
+                    {r.email}
+                    {isSelf ? <span className="ml-2 text-[0.8rem] font-normal text-ink-soft">(you)</span> : null}
+                  </p>
+                  <div className="flex items-start gap-2">
+                    <div>
                       <select
-                        className="field max-w-[16rem]"
-                        value={r.role}
-                        disabled={r.user_id === session?.user.id}
-                        onChange={(e) => void changeRole(r, e.target.value as Role)}
-                        aria-label={`Role for ${r.email}`}
+                        className="field w-[11rem]"
+                        value={access.preset}
+                        disabled={isSelf}
+                        onChange={(e) => {
+                          const preset = PRESETS.find((p) => p.value === e.target.value)!;
+                          setAccess(r.user_id, { preset: preset.value, permissions: preset.permissions ?? access.permissions });
+                        }}
+                        aria-label={`Preset for ${r.email}`}
                       >
-                        {ROLES.map((x) => (
-                          <option key={x.value} value={x.value}>
-                            {x.label}
+                        {PRESETS.map((p) => (
+                          <option key={p.value} value={p.value}>
+                            {p.label}
                           </option>
                         ))}
                       </select>
-                    </td>
-                  </tr>
-                ))}
-                {rows.length === 0 ? (
-                  <tr>
-                    <td colSpan={2} className="px-4 py-8 text-center text-[0.9rem] text-ink-soft">
-                      No users yet.
-                    </td>
-                  </tr>
-                ) : null}
-              </tbody>
-            </table>
-          </div>
-        </Card>
+                      {!isSelf && access.preset !== "custom" ? (
+                        <p className="mt-1 max-w-[11rem] text-[0.75rem] text-ink-soft">Changing a module makes this user Custom</p>
+                      ) : null}
+                    </div>
+                    <Button
+                      variant="primary"
+                      disabled={!drafts[r.user_id] || savingId === r.user_id}
+                      onClick={() => void saveAccess(r)}
+                    >
+                      {savingId === r.user_id ? "Saving…" : "Save"}
+                    </Button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  {MODULES.map((m) => (
+                    <Field key={m.key} label={m.label}>
+                      <select
+                        className="field"
+                        value={access.permissions[m.key] ?? ""}
+                        disabled={isSelf}
+                        onChange={(e) => setLevel(r, m.key, e.target.value as Level | "")}
+                      >
+                        <option value="">None</option>
+                        <option value="view">View only</option>
+                        <option value="edit">Can edit</option>
+                      </select>
+                    </Field>
+                  ))}
+                </div>
+              </Card>
+            );
+          })}
+          {rows.length === 0 ? <p className="py-8 text-center text-[0.9rem] text-ink-soft">No users yet.</p> : null}
+        </div>
       )}
     </>
   );

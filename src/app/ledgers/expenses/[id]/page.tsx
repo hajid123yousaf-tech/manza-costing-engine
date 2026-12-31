@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useParams } from "next/navigation";
+import { EditOnly } from "@/lib/auth";
 import { useLedgerData } from "@/lib/ledgersData";
 import { downloadReportExcel } from "@/lib/ledgersExcel";
 import { monthLabel } from "@/lib/attendanceSalary";
@@ -105,7 +106,9 @@ export default function ExpenseCategoryLedgerPage() {
                     ])
                   }
                 >
-                  <ButtonLink href="/ledgers/vouchers">New expense voucher</ButtonLink>
+                  <EditOnly>
+                    <ButtonLink href="/ledgers/vouchers">New expense voucher</ButtonLink>
+                  </EditOnly>
                 </ExportButtons>
               }
             />

@@ -11,6 +11,7 @@ import {
   Wallet,
   Banknote,
 } from "lucide-react";
+import { useAuth } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
 import { todayIso } from "@/lib/attendanceSalary";
 import { formatMoney } from "@/lib/format";
@@ -34,6 +35,7 @@ interface Kpis {
 }
 
 export default function AttendanceSalaryDashboard() {
+  const { can } = useAuth();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [kpis, setKpis] = useState<Kpis>({
@@ -127,12 +129,14 @@ export default function AttendanceSalaryDashboard() {
               title="Employees"
               description="Add staff, set pay type and default shift hours."
             />
-            <EntryCard
-              href="/attendance-salary/attendance"
-              icon={CheckCircle2}
-              title="Attendance"
-              description="Mark daily attendance, check-in/out and shift for every active employee."
-            />
+            {can("attendance", "view") ? (
+              <EntryCard
+                href="/attendance-salary/attendance"
+                icon={CheckCircle2}
+                title="Attendance"
+                description="Mark daily attendance, check-in/out and shift for every active employee."
+              />
+            ) : null}
             <EntryCard
               href="/attendance-salary/advances"
               icon={Wallet}

@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { Pencil, X } from "lucide-react";
+import { EditOnly } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
 import { useLedgerData } from "@/lib/ledgersData";
 import { dateLabel, fmtAmt, type LedgerBankAccount, type LedgerExpenseCategory } from "@/lib/ledgers";
@@ -179,16 +180,18 @@ export default function LedgerSettingsPage() {
               description="The cash in hand when you started keeping the cash book here."
               action={
                 !cash ? (
-                  <Button
-                    onClick={() =>
-                      setCash({
-                        balance: data.settings?.cash_opening_balance ? String(data.settings.cash_opening_balance) : "",
-                        date: data.settings?.cash_opening_date ?? "",
-                      })
-                    }
-                  >
-                    Edit
-                  </Button>
+                  <EditOnly>
+                    <Button
+                      onClick={() =>
+                        setCash({
+                          balance: data.settings?.cash_opening_balance ? String(data.settings.cash_opening_balance) : "",
+                          date: data.settings?.cash_opening_date ?? "",
+                        })
+                      }
+                    >
+                      Edit
+                    </Button>
+                  </EditOnly>
                 ) : null
               }
             />
@@ -236,9 +239,11 @@ export default function LedgerSettingsPage() {
               description="Accounts are never deleted — deactivate one you no longer use."
               action={
                 !bank ? (
-                  <Button variant="primary" onClick={() => setBank(blankBank())}>
-                    Add bank account
-                  </Button>
+                  <EditOnly>
+                    <Button variant="primary" onClick={() => setBank(blankBank())}>
+                      Add bank account
+                    </Button>
+                  </EditOnly>
                 ) : null
               }
             />
@@ -327,29 +332,31 @@ export default function LedgerSettingsPage() {
                           <Pill tone={b.is_active ? "mint" : "neutral"}>{b.is_active ? "Active" : "Inactive"}</Pill>
                         </td>
                         <td className="px-4 py-2.5">
-                          <div className="flex justify-end gap-1">
-                            <Button
-                              variant="ghost"
-                              className="px-2.5"
-                              title="Edit"
-                              onClick={() =>
-                                setBank({
-                                  id: b.id,
-                                  name: b.name,
-                                  bank_name: b.bank_name ?? "",
-                                  account_number: b.account_number ?? "",
-                                  currency: b.currency,
-                                  opening_balance: b.opening_balance ? String(b.opening_balance) : "",
-                                  opening_date: b.opening_date ?? "",
-                                })
-                              }
-                            >
-                              <Pencil size={15} />
-                            </Button>
-                            <Button variant="ghost" className="whitespace-nowrap px-2.5" onClick={() => toggleBank(b)}>
-                              {b.is_active ? "Deactivate" : "Reactivate"}
-                            </Button>
-                          </div>
+                          <EditOnly>
+                            <div className="flex justify-end gap-1">
+                              <Button
+                                variant="ghost"
+                                className="px-2.5"
+                                title="Edit"
+                                onClick={() =>
+                                  setBank({
+                                    id: b.id,
+                                    name: b.name,
+                                    bank_name: b.bank_name ?? "",
+                                    account_number: b.account_number ?? "",
+                                    currency: b.currency,
+                                    opening_balance: b.opening_balance ? String(b.opening_balance) : "",
+                                    opening_date: b.opening_date ?? "",
+                                  })
+                                }
+                              >
+                                <Pencil size={15} />
+                              </Button>
+                              <Button variant="ghost" className="whitespace-nowrap px-2.5" onClick={() => toggleBank(b)}>
+                                {b.is_active ? "Deactivate" : "Reactivate"}
+                              </Button>
+                            </div>
+                          </EditOnly>
                         </td>
                       </tr>
                     ))}
@@ -370,20 +377,22 @@ export default function LedgerSettingsPage() {
           <div>
             <SectionHeading title="Expense categories" description="Rename or deactivate. Deactivated categories stay on past vouchers." />
             <Card className="p-6">
-              <div className="mb-5 flex flex-wrap gap-2">
-                <input
-                  className="field max-w-[18rem]"
-                  placeholder="New category name"
-                  value={newCat}
-                  onChange={(e) => setNewCat(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") void addCategory();
-                  }}
-                />
-                <Button variant="primary" disabled={!newCat.trim()} onClick={addCategory}>
-                  Add category
-                </Button>
-              </div>
+              <EditOnly>
+                <div className="mb-5 flex flex-wrap gap-2">
+                  <input
+                    className="field max-w-[18rem]"
+                    placeholder="New category name"
+                    value={newCat}
+                    onChange={(e) => setNewCat(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") void addCategory();
+                    }}
+                  />
+                  <Button variant="primary" disabled={!newCat.trim()} onClick={addCategory}>
+                    Add category
+                  </Button>
+                </div>
+              </EditOnly>
               <ul className="divide-y divide-hairline">
                 {data.categories.map((c) => (
                   <li key={c.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5">
@@ -411,14 +420,16 @@ export default function LedgerSettingsPage() {
                           {c.name}
                           {!c.is_active ? <span className="ml-2 text-[0.78rem] font-normal text-ink-soft">inactive</span> : null}
                         </span>
-                        <div className="flex gap-1">
-                          <Button variant="ghost" className="px-2.5" onClick={() => setRenaming({ id: c.id, name: c.name })}>
-                            Rename
-                          </Button>
-                          <Button variant="ghost" className="px-2.5" onClick={() => toggleCategory(c)}>
-                            {c.is_active ? "Deactivate" : "Reactivate"}
-                          </Button>
-                        </div>
+                        <EditOnly>
+                          <div className="flex gap-1">
+                            <Button variant="ghost" className="px-2.5" onClick={() => setRenaming({ id: c.id, name: c.name })}>
+                              Rename
+                            </Button>
+                            <Button variant="ghost" className="px-2.5" onClick={() => toggleCategory(c)}>
+                              {c.is_active ? "Deactivate" : "Reactivate"}
+                            </Button>
+                          </div>
+                        </EditOnly>
                       </>
                     )}
                   </li>

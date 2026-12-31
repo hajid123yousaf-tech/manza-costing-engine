@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { Pencil, X } from "lucide-react";
+import { EditOnly } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
 import { useLedgerData } from "@/lib/ledgersData";
 import { downloadReportExcel } from "@/lib/ledgersExcel";
@@ -175,11 +176,13 @@ export default function SuppliersPage() {
     <>
       <div className="print:hidden">
         <PageHeader title="Suppliers" description="Who we buy from, what we owe them, and how old it is.">
-          {!form ? (
-            <Button variant="primary" onClick={() => { setNotice(null); setForm(blank()); }}>
-              Add supplier
-            </Button>
-          ) : null}
+          <EditOnly>
+            {!form ? (
+              <Button variant="primary" onClick={() => { setNotice(null); setForm(blank()); }}>
+                Add supplier
+              </Button>
+            ) : null}
+          </EditOnly>
         </PageHeader>
 
         {error ? <ErrorNote message={error} /> : null}
@@ -342,23 +345,25 @@ export default function SuppliersPage() {
                           <Pill tone={s.is_active ? "mint" : "neutral"}>{s.is_active ? "Active" : "Inactive"}</Pill>
                         </td>
                         <td className="px-2.5 py-2.5">
-                          <div className="flex justify-end gap-1">
-                            <Button
-                              variant="ghost"
-                              className="px-2.5"
-                              title="Edit"
-                              onClick={() => {
-                                setNotice(null);
-                                setForm(fromSupplier(s));
-                                window.scrollTo({ top: 0, behavior: "smooth" });
-                              }}
-                            >
-                              <Pencil size={15} />
-                            </Button>
-                            <Button variant="ghost" className="whitespace-nowrap px-2.5" onClick={() => setActive(s, !s.is_active)}>
-                              {s.is_active ? "Deactivate" : "Reactivate"}
-                            </Button>
-                          </div>
+                          <EditOnly>
+                            <div className="flex justify-end gap-1">
+                              <Button
+                                variant="ghost"
+                                className="px-2.5"
+                                title="Edit"
+                                onClick={() => {
+                                  setNotice(null);
+                                  setForm(fromSupplier(s));
+                                  window.scrollTo({ top: 0, behavior: "smooth" });
+                                }}
+                              >
+                                <Pencil size={15} />
+                              </Button>
+                              <Button variant="ghost" className="whitespace-nowrap px-2.5" onClick={() => setActive(s, !s.is_active)}>
+                                {s.is_active ? "Deactivate" : "Reactivate"}
+                              </Button>
+                            </div>
+                          </EditOnly>
                         </td>
                       </tr>
                     ))}
