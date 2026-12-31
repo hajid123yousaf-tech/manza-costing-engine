@@ -7,7 +7,7 @@ import { supabase } from "./supabase";
 
 export type Role = "owner" | "staff" | "payroll" | "custom";
 
-/** The seven permission keys, in the order they are listed on the Users page. */
+/** The permission keys, in the order they are listed on the Users page. */
 export const MODULES = [
   { key: "costing", label: "Costing Hub", href: "/costing-hub" },
   { key: "formulae", label: "Formulae", href: "/formulae" },
@@ -16,6 +16,7 @@ export const MODULES = [
   { key: "ledgers", label: "Ledgers", href: "/ledgers" },
   { key: "orders", label: "Orders", href: "/orders" },
   { key: "quotation", label: "Quotation", href: "/quotation" },
+  { key: "inventory", label: "Inventory", href: "/inventory" },
 ] as const;
 
 export type ModuleKey = (typeof MODULES)[number]["key"];
@@ -34,7 +35,7 @@ export interface UserRoleRow {
 export const LOGIN_PATH = "/login";
 
 /** Where a user lands: the first of these they can open. Salary precedes Attendance so payroll keeps its home page. */
-const HOME_ORDER: ModuleKey[] = ["costing", "salary", "attendance", "ledgers", "orders", "quotation", "formulae"];
+const HOME_ORDER: ModuleKey[] = ["costing", "salary", "attendance", "ledgers", "orders", "quotation", "inventory", "formulae"];
 
 const under = (pathname: string, base: string) => pathname === base || pathname.startsWith(`${base}/`);
 

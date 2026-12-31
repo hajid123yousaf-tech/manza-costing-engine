@@ -374,3 +374,32 @@ input[type="number"]::-webkit-outer-spin-button {
     padding: 0;
   }
 }
+
+/* Inventory gatepass / utilization (/inventory/documents/[id]) — A4 portrait, full-bleed colour bands, one or more pages. */
+.inventory-doc,
+.inventory-doc * {
+  -webkit-print-color-adjust: exact !important;
+  print-color-adjust: exact !important;
+}
+@media print {
+  @page inventory-doc {
+    size: A4 portrait;
+    margin: 0; /* leaves the browser no room for its own header and footer */
+  }
+  .inventory-doc {
+    page: inventory-doc;
+    margin: 0;
+    width: 210mm;
+    min-height: 296.8mm; /* just under A4, so rounding never adds a blank page */
+  }
+  .inventory-doc + .inventory-doc {
+    break-before: page;
+  }
+  body:has(.inventory-doc),
+  body :is(div, main):has(.inventory-doc) {
+    display: block;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+  }
+}
