@@ -35,7 +35,6 @@ export interface LedgerSupplier {
   opening_date: string | null;
   notes: string | null;
   is_active: boolean;
-  created_at: string;
 }
 
 export interface LedgerBankAccount {
@@ -47,7 +46,6 @@ export interface LedgerBankAccount {
   opening_balance: number;
   opening_date: string | null;
   is_active: boolean;
-  created_at: string;
 }
 
 export interface LedgerSettings {
@@ -86,9 +84,7 @@ export interface LedgerVoucher {
   due_date: string | null;
   status: VoucherStatus;
   void_reason: string | null;
-  voided_at: string | null;
   created_at: string;
-  updated_at: string;
 }
 
 export interface LedgerAuditEntry {

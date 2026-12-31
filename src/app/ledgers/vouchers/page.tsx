@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { History, Pencil, RotateCcw, X } from "lucide-react";
 import { supabase } from "@/lib/supabase";
-import { useLedgerData, type LedgerData } from "@/lib/ledgersData";
+import { clearVoucherCache, useLedgerData, type LedgerData } from "@/lib/ledgersData";
 import { downloadReportExcel } from "@/lib/ledgersExcel";
 import {
   VOUCHER_TYPES,
@@ -295,6 +295,7 @@ export default function VouchersPage() {
           .insert({ ...payload, voucher_type: form.voucher_type })
           .select("voucher_no")
           .single();
+    clearVoucherCache();
     setSaving(false);
     if (res.error) {
       setError(res.error.message);
@@ -317,6 +318,7 @@ export default function VouchersPage() {
       .from("ledger_vouchers")
       .update({ status: "void", void_reason: reason, voided_at: new Date().toISOString() })
       .eq("id", v.id);
+    clearVoucherCache();
     if (err) {
       setError(err.message);
       return;
@@ -333,6 +335,7 @@ export default function VouchersPage() {
       .from("ledger_vouchers")
       .update({ status: "posted", void_reason: null, voided_at: null })
       .eq("id", v.id);
+    clearVoucherCache();
     if (err) {
       setError(err.message);
       return;
@@ -951,7 +954,7 @@ function HistoryDrawer({
     void (async () => {
       const { data, error } = await supabase
         .from("ledger_audit_log")
-        .select("*")
+        .select("id, voucher_id, action, old_data, new_data, changed_at")
         .eq("voucher_id", voucher.id)
         .order("changed_at", { ascending: true });
       if (error) setErr(error.message);
