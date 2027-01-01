@@ -4,7 +4,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { supabase } from "@/lib/supabase";
-import { CATEGORIES, categoryLabel, type Category, type InventoryItem } from "@/lib/inventory";
+import { useAuth } from "@/lib/auth";
+import { CATEGORIES, SUB_TYPES, categoryLabel, docModule, type Category, type DocType, type InventoryItem } from "@/lib/inventory";
 import { Button, Card, ErrorNote, Field, SectionHeading, cn } from "@/components/ui";
 
 const SECTIONS = [
@@ -15,10 +16,11 @@ const SECTIONS = [
 
 export function InventorySubNav() {
   const pathname = usePathname() || "/inventory";
+  const { canOpen } = useAuth();
   return (
     <nav className="-mx-4 mb-6 overflow-x-auto px-4 print:hidden sm:mx-0 sm:px-0">
       <ul className="flex w-max gap-1 rounded-full border border-hairline bg-surface p-1">
-        {SECTIONS.map((s) => {
+        {SECTIONS.filter((s) => canOpen(s.href)).map((s) => {
           const active =
             s.href === "/inventory"
               ? pathname === s.href || pathname.startsWith("/inventory/items/")
@@ -39,6 +41,18 @@ export function InventorySubNav() {
         })}
       </ul>
     </nav>
+  );
+}
+
+/** An entry's document: a link when the user may open it, otherwise just its number. */
+export function DocumentRef({ id, doc }: { id: string | null; doc: { doc_no: string; doc_type: DocType } | null }) {
+  const { can } = useAuth();
+  if (!id || !doc) return <>-</>;
+  if (!can(docModule(doc.doc_type), "view")) return <>{doc.doc_no}</>;
+  return (
+    <Link href={`/inventory/documents/${id}`} className="font-medium text-ink underline underline-offset-2">
+      {doc.doc_no}
+    </Link>
   );
 }
 
@@ -151,6 +165,7 @@ export function ItemForm({
   const [form, setForm] = useState({
     name: item?.name ?? "",
     category: item?.category ?? ("yarn" as Category),
+    sub_type: item?.sub_type ?? "",
     unit: item?.unit ?? "kg",
     opening_qty: item ? String(item.opening_qty) : "0",
     opening_rate: item ? String(item.opening_rate) : "0",
@@ -172,6 +187,7 @@ export function ItemForm({
     const row = {
       name: form.name.trim(),
       category: form.category,
+      sub_type: form.sub_type || null,
       unit: form.unit.trim(),
       opening_qty: numbers[0],
       opening_rate: numbers[1],
@@ -199,10 +215,25 @@ export function ItemForm({
           <input className="field" value={form.name} onChange={(e) => set({ name: e.target.value })} />
         </Field>
         <Field label="Category">
-          <select className="field" value={form.category} onChange={(e) => set({ category: e.target.value as Category })}>
+          <select className="field" value={form.category} onChange={(e) => set({ category: e.target.value as Category, sub_type: "" })}>
             {CATEGORIES.map((c) => (
               <option key={c.value} value={c.value}>
                 {c.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Type">
+          <select
+            className="field"
+            value={form.sub_type}
+            disabled={SUB_TYPES[form.category].length === 0}
+            onChange={(e) => set({ sub_type: e.target.value })}
+          >
+            <option value="">None</option>
+            {SUB_TYPES[form.category].map((t) => (
+              <option key={t.value} value={t.value}>
+                {t.label}
               </option>
             ))}
           </select>

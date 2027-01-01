@@ -1,5 +1,5 @@
 import { Banknote, BookOpen, CalendarCheck, ClipboardList, FileText, FlaskConical, LayoutDashboard, Package, UserCog, type LucideIcon } from "lucide-react";
-import { moduleFor, type Level, type ModuleKey } from "@/lib/auth";
+import { INVENTORY_MODULES, moduleFor, type Level, type ModuleKey } from "@/lib/auth";
 
 export interface NavItem {
   /** null = owners only. */
@@ -19,11 +19,17 @@ export const NAV: NavItem[] = [
   { module: "formulae", href: "/formulae", label: "Formulae", shortLabel: "Formulae", icon: FlaskConical, match: (p) => moduleFor(p) === "formulae" },
   { module: "quotation", href: "/quotation", label: "Quotation", shortLabel: "Quotation", icon: FileText, match: (p) => moduleFor(p) === "quotation" },
   { module: "orders", href: "/orders", label: "Orders", shortLabel: "Orders", icon: ClipboardList, match: (p) => moduleFor(p) === "orders" },
-  { module: "inventory", href: "/inventory", label: "Inventory", shortLabel: "Inventory", icon: Package, match: (p) => moduleFor(p) === "inventory" },
+  { module: "inventory", href: "/inventory", label: "Inventory", shortLabel: "Inventory", icon: Package, match: (p) => p === "/inventory" || p.startsWith("/inventory/") },
   { module: null, href: "/users", label: "Users", shortLabel: "Users", icon: UserCog, match: (p) => p === "/users" || p.startsWith("/users/") },
 ];
 
 /** Menu items a user may see. */
 export function navFor(isOwner: boolean, can: (module: ModuleKey, level: Level) => boolean): NavItem[] {
-  return NAV.filter((item) => (item.module ? can(item.module, "view") : isOwner));
+  return NAV.filter((item) => {
+    if (item.module === "inventory") return INVENTORY_MODULES.some((m) => can(m, "view"));
+    return item.module ? can(item.module, "view") : isOwner;
+  }).map((item) =>
+    // Without stock access, Inventory opens on the documents.
+    item.module === "inventory" && !can("inventory", "view") ? { ...item, href: "/inventory/documents" } : item,
+  );
 }

@@ -3,9 +3,9 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
-import { EditOnly } from "@/lib/auth";
+import { useAuth } from "@/lib/auth";
 import { dateLabel, periodFor, type Period } from "@/lib/ledgers";
-import type { DocType, InventoryStatus } from "@/lib/inventory";
+import { docModule, type DocType, type InventoryStatus } from "@/lib/inventory";
 import { Pager, Tabs } from "@/components/inventory/InventoryUI";
 import { PeriodFilter } from "@/components/ledgers/LedgerUI";
 import { ButtonLink, Card, ErrorNote, PageHeader, Pill, Spinner } from "@/components/ui";
@@ -23,11 +23,14 @@ interface DocumentRow {
   reference: string | null;
   destination: string | null;
   status: InventoryStatus;
+  created_by_email: string | null;
 }
 
 export default function InventoryDocumentsPage() {
+  const { can } = useAuth();
+  const tabs = TABS.filter((t) => can(docModule(t.value), "view"));
   const [filters, setFilters] = useState<{ type: DocType; period: Period; page: number }>(() => ({
-    type: "gatepass",
+    type: tabs[0]?.value ?? "gatepass",
     period: periodFor("all"),
     page: 0,
   }));
@@ -39,7 +42,7 @@ export default function InventoryDocumentsPage() {
     void (async () => {
       let q = supabase
         .from("inventory_documents")
-        .select("id, doc_no, doc_date, reference, destination, status", { count: "exact" })
+        .select("id, doc_no, doc_date, reference, destination, status, created_by_email", { count: "exact" })
         .eq("doc_type", filters.type);
       if (filters.period.from) q = q.gte("doc_date", filters.period.from);
       if (filters.period.to) q = q.lte("doc_date", filters.period.to);
@@ -65,19 +68,21 @@ export default function InventoryDocumentsPage() {
   return (
     <div>
       <PageHeader title="Inventory documents" description="Gatepasses and material utilizations, newest first.">
-        <EditOnly>
+        {can("inventory_gatepass", "add") ? (
           <ButtonLink href="/inventory/documents/new?type=gatepass" variant="primary">
             New gatepass
           </ButtonLink>
+        ) : null}
+        {can("inventory_utilization", "add") ? (
           <ButtonLink href="/inventory/documents/new?type=utilization" variant="primary">
             New utilization
           </ButtonLink>
-        </EditOnly>
+        ) : null}
       </PageHeader>
       {error ? <ErrorNote message={error} /> : null}
 
       <div className="mb-5 flex flex-wrap items-center gap-3">
-        <Tabs tabs={TABS} value={filters.type} onChange={(type) => setFilters((f) => ({ ...f, type, page: 0 }))} />
+        <Tabs tabs={tabs} value={filters.type} onChange={(type) => setFilters((f) => ({ ...f, type, page: 0 }))} />
         <PeriodFilter period={filters.period} onChange={(period) => setFilters((f) => ({ ...f, period, page: 0 }))} allowAll />
       </div>
 
@@ -95,6 +100,7 @@ export default function InventoryDocumentsPage() {
                     <th className="px-5 py-3 font-medium">Reference</th>
                     <th className="px-5 py-3 font-medium">Destination</th>
                     <th className="px-5 py-3 font-medium">Status</th>
+                    <th className="px-5 py-3 font-medium">By</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -111,11 +117,12 @@ export default function InventoryDocumentsPage() {
                       <td className="px-5 py-3">
                         <Pill tone={d.status === "void" ? "neutral" : "mint"}>{d.status === "void" ? "Void" : "Posted"}</Pill>
                       </td>
+                      <td className="whitespace-nowrap px-5 py-3 text-[0.82rem] text-ink-soft">{d.created_by_email || "-"}</td>
                     </tr>
                   ))}
                   {result.rows.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="px-4 py-8 text-center text-[0.9rem] text-ink-soft">
+                      <td colSpan={6} className="px-4 py-8 text-center text-[0.9rem] text-ink-soft">
                         No documents for these dates.
                       </td>
                     </tr>

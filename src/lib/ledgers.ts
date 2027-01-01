@@ -85,6 +85,10 @@ export interface LedgerVoucher {
   status: VoucherStatus;
   void_reason: string | null;
   created_at: string;
+  /** Filled by database triggers, like the two below: read only. */
+  created_by_email: string | null;
+  voided_by_email: string | null;
+  voided_at: string | null;
 }
 
 export interface LedgerAuditEntry {
@@ -94,6 +98,7 @@ export interface LedgerAuditEntry {
   old_data: Record<string, unknown> | null;
   new_data: Record<string, unknown> | null;
   changed_at: string;
+  user_email: string | null;
 }
 
 export interface ExchangeRate {
@@ -218,6 +223,14 @@ export function inPeriod(date: string, p: Period): boolean {
 }
 
 export { dateLabel, todayIso };
+
+/** "Voided by a@b.com on 01 Jan 2027: reason" */
+export function voidedText(r: { voided_by_email: string | null; voided_at?: string | null; void_reason: string | null }): string {
+  const on = r.voided_at
+    ? ` on ${new Date(r.voided_at).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}`
+    : "";
+  return `Voided by ${r.voided_by_email || "-"}${on}${r.void_reason ? `: ${r.void_reason}` : ""}`;
+}
 
 /* ---------- Lookups ---------- */
 

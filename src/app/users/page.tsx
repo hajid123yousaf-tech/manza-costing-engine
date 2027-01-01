@@ -3,10 +3,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { createClient } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
-import { MODULES, cleanPermissions, useAuth, type Level, type ModuleKey, type Permissions, type Role, type UserRoleRow } from "@/lib/auth";
+import { ADD_MODULES, MODULES, cleanPermissions, useAuth, type Level, type ModuleKey, type Permissions, type Role, type UserRoleRow } from "@/lib/auth";
 import { Button, Card, ErrorNote, Field, PageHeader, SectionHeading, Spinner, SuccessNote } from "@/components/ui";
 
-type Preset = "owner" | "staff" | "payroll" | "view" | "custom";
+type Preset = "owner" | "staff" | "payroll" | "view" | "gatepass" | "store" | "custom";
 
 const everything = (level: Level): Permissions => Object.fromEntries(MODULES.map((m) => [m.key, level]));
 
@@ -16,6 +16,12 @@ const PRESETS: { value: Preset; label: string; permissions?: Permissions }[] = [
   { value: "staff", label: "Staff", permissions: { attendance: "edit" } },
   { value: "payroll", label: "Payroll", permissions: { attendance: "edit", salary: "edit" } },
   { value: "view", label: "View everything", permissions: everything("view") },
+  { value: "gatepass", label: "Gatepass only", permissions: { inventory_gatepass: "add" } },
+  {
+    value: "store",
+    label: "Store keeper",
+    permissions: { inventory: "edit", inventory_gatepass: "edit", inventory_utilization: "edit" },
+  },
   { value: "custom", label: "Custom" },
 ];
 
@@ -33,8 +39,8 @@ function accessOf(r: UserRoleRow): Access {
   return { preset: match?.value ?? "custom", permissions };
 }
 
-/** "View everything" is stored as a custom role. */
-const roleOf = (preset: Preset): Role => (preset === "view" ? "custom" : preset);
+/** Presets without a role of their own are stored as a custom role. */
+const roleOf = (preset: Preset): Role => (preset === "owner" || preset === "staff" || preset === "payroll" ? preset : "custom");
 const presetLabel = (preset: Preset) => PRESETS.find((p) => p.value === preset)!.label;
 
 /**
@@ -261,9 +267,10 @@ export default function UsersPage() {
                         disabled={isSelf}
                         onChange={(e) => setLevel(r, m.key, e.target.value as Level | "")}
                       >
-                        <option value="">None</option>
+                        <option value="">No access</option>
                         <option value="view">View only</option>
-                        <option value="edit">Can edit</option>
+                        {ADD_MODULES.includes(m.key) ? <option value="add">Add only</option> : null}
+                        <option value="edit">Full edit</option>
                       </select>
                     </Field>
                   ))}

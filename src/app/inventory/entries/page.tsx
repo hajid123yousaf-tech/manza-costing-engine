@@ -3,10 +3,10 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
-import { dateLabel, fmtAmt, num, periodFor, type Period } from "@/lib/ledgers";
+import { dateLabel, fmtAmt, num, periodFor, voidedText, type Period } from "@/lib/ledgers";
 import { fetchAllPages } from "@/lib/ledgersData";
-import { CATEGORIES, amountOf, qtyText, type Category, type Direction, type InventoryItem, type InventoryStatus } from "@/lib/inventory";
-import { Pager } from "@/components/inventory/InventoryUI";
+import { CATEGORIES, amountOf, qtyText, type Category, type Direction, type DocType, type InventoryItem, type InventoryStatus } from "@/lib/inventory";
+import { DocumentRef, Pager } from "@/components/inventory/InventoryUI";
 import { PeriodFilter } from "@/components/ledgers/LedgerUI";
 import { Card, ErrorNote, PageHeader, Pill, Spinner, cn } from "@/components/ui";
 
@@ -24,9 +24,11 @@ interface EntryRow {
   reference_no: string | null;
   status: InventoryStatus;
   void_reason: string | null;
+  created_by_email: string | null;
+  voided_by_email: string | null;
   document_id: string | null;
   inventory_items: { name: string; unit: string };
-  inventory_documents: { doc_no: string } | null;
+  inventory_documents: { doc_no: string; doc_type: DocType } | null;
 }
 
 interface Filters {
@@ -70,7 +72,7 @@ export default function InventoryEntriesPage() {
       let q = supabase
         .from("inventory_entries")
         .select(
-          "id, item_id, entry_date, direction, reason, quantity, rate, party, reference_no, status, void_reason, document_id, inventory_items!inner(name, unit), inventory_documents(doc_no)",
+          "id, item_id, entry_date, direction, reason, quantity, rate, party, reference_no, status, void_reason, created_by_email, voided_by_email, document_id, inventory_items!inner(name, unit), inventory_documents(doc_no, doc_type)",
           { count: "exact" },
         );
       if (filters.period.from) q = q.gte("entry_date", filters.period.from);
@@ -167,6 +169,7 @@ export default function InventoryEntriesPage() {
                     <th className="px-3 py-3 text-right font-medium">Quantity</th>
                     <th className="px-3 py-3 text-right font-medium">Rate</th>
                     <th className="px-3 py-3 text-right font-medium">Amount</th>
+                    <th className="px-3 py-3 font-medium">By</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -181,7 +184,7 @@ export default function InventoryEntriesPage() {
                           <Link href={`/inventory/items/${r.item_id}`} className={cn("font-medium text-ink hover:underline", isVoid && "opacity-60")}>
                             {r.inventory_items.name}
                           </Link>
-                          {isVoid ? <span className="block text-[0.78rem] text-danger-ink">Void: {r.void_reason}</span> : null}
+                          {isVoid ? <span className="block text-[0.78rem] text-danger-ink">{voidedText(r)}</span> : null}
                         </td>
                         <td className="px-3 py-2">
                           <Pill tone={r.direction === "in" ? "mint" : "neutral"}>{r.direction === "in" ? "In" : "Out"}</Pill>
@@ -190,25 +193,20 @@ export default function InventoryEntriesPage() {
                         <td className={cell}>{r.party || "—"}</td>
                         <td className={cell}>{r.reference_no || "—"}</td>
                         <td className="whitespace-nowrap px-3 py-2">
-                          {r.document_id ? (
-                            <Link href={`/inventory/documents/${r.document_id}`} className="font-medium text-ink underline underline-offset-2">
-                              {r.inventory_documents?.doc_no ?? "Open"}
-                            </Link>
-                          ) : (
-                            "—"
-                          )}
+                          <DocumentRef id={r.document_id} doc={r.inventory_documents} />
                         </td>
                         <td className={number}>
                           {qtyText(num(r.quantity))} {r.inventory_items.unit}
                         </td>
                         <td className={number}>{r.rate === null ? "—" : fmtAmt(num(r.rate))}</td>
                         <td className={number}>{r.rate === null ? "—" : fmtAmt(amountOf(r.quantity, r.rate))}</td>
+                        <td className="whitespace-nowrap px-3 py-2 text-[0.8rem] text-ink-soft">{r.created_by_email || "-"}</td>
                       </tr>
                     );
                   })}
                   {result.rows.length === 0 ? (
                     <tr>
-                      <td colSpan={10} className="px-4 py-8 text-center text-[0.9rem] text-ink-soft">
+                      <td colSpan={11} className="px-4 py-8 text-center text-[0.9rem] text-ink-soft">
                         No entries match these filters.
                       </td>
                     </tr>

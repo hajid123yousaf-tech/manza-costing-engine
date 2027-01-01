@@ -4,15 +4,18 @@ import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { Printer } from "lucide-react";
 import { supabase } from "@/lib/supabase";
-import { EditOnly } from "@/lib/auth";
+import { useAuth } from "@/lib/auth";
 import { fetchAllPages } from "@/lib/ledgersData";
-import { DOC_TYPES } from "@/lib/inventory";
+import { voidedText } from "@/lib/ledgers";
+import { DOC_TYPES, docModule } from "@/lib/inventory";
 import { VoidForm } from "@/components/inventory/InventoryUI";
 import { InventoryDocument, type InventoryDocumentData, type InventoryDocumentLine } from "@/components/inventory/InventoryDocument";
 import { Button, ButtonLink, Card, ErrorNote, PageHeader, Pill, Spinner, SuccessNote } from "@/components/ui";
 
 export default function InventoryDocumentPage() {
   const { id } = useParams<{ id: string }>();
+  const { can } = useAuth();
+  const showRates = can("inventory", "view");
   const [data, setData] = useState<{ doc: InventoryDocumentData; lines: InventoryDocumentLine[] } | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -24,12 +27,12 @@ export default function InventoryDocumentPage() {
       const [docRes, lines] = await Promise.all([
         supabase
           .from("inventory_documents")
-          .select("id, doc_type, doc_no, doc_date, reference, vehicle_no, driver_name, destination, remarks, status, void_reason")
+          .select("id, doc_type, doc_no, doc_date, reference, vehicle_no, driver_name, destination, remarks, status, void_reason, created_by_email, voided_by_email, voided_at")
           .eq("id", id)
           .maybeSingle(),
         fetchAllPages<InventoryDocumentLine>(
           "inventory_entries",
-          "id, quantity, rate, status, inventory_items(name, unit)",
+          showRates ? "id, quantity, rate, status, inventory_items(name, unit)" : "id, quantity, status, inventory_items(name, unit)",
           ["created_at", "id"],
           (q) => q.eq("document_id", id),
         ),
@@ -40,7 +43,7 @@ export default function InventoryDocumentPage() {
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load the document.");
     }
-  }, [id]);
+  }, [id, showRates]);
 
   useEffect(() => {
     void (async () => {
@@ -84,6 +87,14 @@ export default function InventoryDocumentPage() {
   }
 
   const { doc, lines } = data;
+  if (!can(docModule(doc.doc_type), "view")) {
+    return (
+      <Card className="p-6">
+        <p className="mb-4 text-ink">You do not have access to this document.</p>
+        <ButtonLink href="/inventory/documents">Back to documents</ButtonLink>
+      </Card>
+    );
+  }
   const canVoid = doc.status === "posted" || lines.some((l) => l.status === "posted");
 
   return (
@@ -94,17 +105,19 @@ export default function InventoryDocumentPage() {
           <ButtonLink href="/inventory/documents" variant="ghost">
             Back to documents
           </ButtonLink>
-          {canVoid && !voiding ? (
-            <EditOnly>
-              <Button variant="danger" onClick={() => setVoiding(true)}>
-                Void
-              </Button>
-            </EditOnly>
+          {canVoid && !voiding && can(docModule(doc.doc_type), "edit") ? (
+            <Button variant="danger" onClick={() => setVoiding(true)}>
+              Void
+            </Button>
           ) : null}
           <Button variant="primary" onClick={() => window.print()}>
             <Printer size={16} /> Print
           </Button>
         </PageHeader>
+        <div className="mb-5 text-[0.88rem] text-ink-soft">
+          <p>Created by {doc.created_by_email || "-"}</p>
+          {doc.status === "void" ? <p className="text-danger-ink">{voidedText(doc)}</p> : null}
+        </div>
         {error ? <ErrorNote message={error} /> : null}
         {notice ? <SuccessNote message={notice} /> : null}
         {voiding ? (
@@ -114,7 +127,7 @@ export default function InventoryDocumentPage() {
           </Card>
         ) : null}
       </div>
-      <InventoryDocument doc={doc} lines={lines} />
+      <InventoryDocument doc={doc} lines={lines} showRates={showRates} />
     </>
   );
 }

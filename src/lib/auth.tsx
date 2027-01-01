@@ -16,13 +16,24 @@ export const MODULES = [
   { key: "ledgers", label: "Ledgers", href: "/ledgers" },
   { key: "orders", label: "Orders", href: "/orders" },
   { key: "quotation", label: "Quotation", href: "/quotation" },
-  { key: "inventory", label: "Inventory", href: "/inventory" },
+  { key: "inventory", label: "Inventory stock", href: "/inventory" },
+  { key: "inventory_gatepass", label: "Gatepass", href: "/inventory/documents" },
+  { key: "inventory_utilization", label: "Utilization", href: "/inventory/documents" },
 ] as const;
 
 export type ModuleKey = (typeof MODULES)[number]["key"];
-export type Level = "view" | "edit";
-/** A missing key means no access; "edit" includes "view". */
+export type Level = "view" | "add" | "edit";
+/** A missing key means no access; each level includes the lower ones (view < add < edit). */
 export type Permissions = Partial<Record<ModuleKey, Level>>;
+
+const RANK: Record<Level, number> = { view: 1, add: 2, edit: 3 };
+
+/** The only modules where "add" is a valid level. */
+export const ADD_MODULES: readonly ModuleKey[] = ["ledgers", "inventory", "inventory_gatepass", "inventory_utilization"];
+
+const DOCUMENT_MODULES: readonly ModuleKey[] = ["inventory_gatepass", "inventory_utilization"];
+/** Access to any of these shows Inventory in the menu. */
+export const INVENTORY_MODULES: readonly ModuleKey[] = ["inventory", ...DOCUMENT_MODULES];
 
 export interface UserRoleRow {
   user_id: string;
@@ -35,18 +46,36 @@ export interface UserRoleRow {
 export const LOGIN_PATH = "/login";
 
 /** Where a user lands: the first of these they can open. Salary precedes Attendance so payroll keeps its home page. */
-const HOME_ORDER: ModuleKey[] = ["costing", "salary", "attendance", "ledgers", "orders", "quotation", "inventory", "formulae"];
+const HOME_ORDER: ModuleKey[] = ["costing", "salary", "attendance", "ledgers", "orders", "quotation", ...INVENTORY_MODULES, "formulae"];
 
 const under = (pathname: string, base: string) => pathname === base || pathname.startsWith(`${base}/`);
 
 /**
  * The module a page belongs to; null for pages outside every module (Users).
  * Everything under /attendance-salary except the attendance page is Salary.
+ * The inventory documents pages belong to two modules: use modulesFor there.
  */
 export function moduleFor(pathname: string): ModuleKey | null {
   const hits = MODULES.filter((m) => under(pathname, m.href));
   return hits.sort((a, b) => b.href.length - a.href.length)[0]?.key ?? null;
 }
+
+/** Every module a page belongs to: access to one of them is enough to open it. */
+function modulesFor(pathname: string): readonly ModuleKey[] {
+  if (under(pathname, "/inventory/documents")) return DOCUMENT_MODULES;
+  const m = moduleFor(pathname);
+  return m ? [m] : [];
+}
+
+/** Pages where "add" is enough to create something. Everywhere else changes need "edit". */
+const ADD_PAGES = [
+  /^\/ledgers$/,
+  /^\/ledgers\/vouchers$/,
+  /^\/ledgers\/(employees|expenses)\/[^/]+$/,
+  /^\/inventory$/,
+  /^\/inventory\/entries\/new$/,
+  /^\/inventory\/documents(\/|$)/,
+];
 
 /** Keeps only known modules and levels from the jsonb column. */
 export function cleanPermissions(raw: unknown): Permissions {
@@ -54,7 +83,7 @@ export function cleanPermissions(raw: unknown): Permissions {
   const out: Permissions = {};
   for (const { key } of MODULES) {
     const level = src[key];
-    if (level === "view" || level === "edit") out[key] = level;
+    if (level === "view" || level === "edit" || (level === "add" && ADD_MODULES.includes(key))) out[key] = level;
   }
   return out;
 }
@@ -70,6 +99,10 @@ interface AuthState {
   can: (module: ModuleKey, level: Level) => boolean;
   /** Whether the signed-in user may open this page. Pages outside every module are for owners. */
   canOpen: (pathname: string) => boolean;
+  /** Whether the user can add or edit anything on this page; if not, it is view only. */
+  canChange: (pathname: string) => boolean;
+  /** Where to send a user who may not open this page; null when they have no module at all. */
+  fallbackFor: (pathname: string) => string | null;
   /** The first module the user can open; null when there is none. */
   home: string | null;
   signOut: () => Promise<void>;
@@ -139,17 +172,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (role === "owner") return true;
       if (!role) return false;
       const has = permissions[module];
-      return has === "edit" || (level === "view" && has === "view");
+      return !!has && RANK[has] >= RANK[level];
     };
     const canOpen = (pathname: string) => {
-      const m = moduleFor(pathname);
-      if (!m) return role === "owner";
-      // Pages that only create a record (/orders/new, /costing-hub/sheets/new) need edit access.
-      return can(m, pathname.endsWith("/new") ? "edit" : "view");
+      const modules = modulesFor(pathname);
+      if (modules.length === 0) return role === "owner";
+      // Pages that only create a record (/orders/new, /inventory/entries/new) need add access.
+      // Modules without an "add" level reach it only with "edit".
+      return modules.some((m) => can(m, pathname.endsWith("/new") ? "add" : "view"));
+    };
+    const canChange = (pathname: string) => {
+      const level: Level = ADD_PAGES.some((p) => p.test(pathname)) ? "add" : "edit";
+      // The inventory overview also has the New gatepass and New utilization buttons.
+      const modules = pathname === "/inventory" ? INVENTORY_MODULES : modulesFor(pathname);
+      return modules.some((m) => can(m, level));
     };
     const first = HOME_ORDER.find((k) => can(k, "view"));
     const home = MODULES.find((m) => m.key === first)?.href ?? null;
-    return { loading, session, role, roleError, can, canOpen, home, signOut };
+    const fallbackFor = (pathname: string) =>
+      (under(pathname, "/inventory") ? ["/inventory", "/inventory/documents"].find(canOpen) : undefined) ?? home;
+    return { loading, session, role, roleError, can, canOpen, canChange, fallbackFor, home, signOut };
   }, [loading, session, role, permissions, roleError, signOut]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
@@ -160,9 +202,18 @@ export function useAuth(): AuthState {
   return ctx;
 }
 
-/** Shows its children only when the user can edit the module of the current page. */
-export function EditOnly({ children }: { children: ReactNode }) {
+function LevelOnly({ level, children }: { level: Level; children: ReactNode }) {
   const { can } = useAuth();
   const m = moduleFor(usePathname() || "/");
-  return m && can(m, "edit") ? <>{children}</> : null;
+  return m && can(m, level) ? <>{children}</> : null;
+}
+
+/** Shows its children only when the user can edit the module of the current page. */
+export function EditOnly({ children }: { children: ReactNode }) {
+  return <LevelOnly level="edit">{children}</LevelOnly>;
+}
+
+/** Same, for buttons that create a record: add access is enough. */
+export function AddOrEdit({ children }: { children: ReactNode }) {
+  return <LevelOnly level="add">{children}</LevelOnly>;
 }

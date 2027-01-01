@@ -15,12 +15,16 @@ export interface InventoryDocumentData {
   remarks: string | null;
   status: InventoryStatus;
   void_reason: string | null;
+  created_by_email: string | null;
+  voided_by_email: string | null;
+  voided_at: string | null;
 }
 
 export interface InventoryDocumentLine {
   id: string;
   quantity: number;
-  rate: number | null;
+  /** Not loaded for users without stock access. */
+  rate?: number | null;
   status: InventoryStatus;
   inventory_items: { name: string; unit: string };
 }
@@ -28,11 +32,20 @@ export interface InventoryDocumentLine {
 const LINES_PER_PAGE = 12;
 
 /** The printable A4 gatepass / utilization, in the quotation's letterhead style. Long documents run over several pages. */
-export function InventoryDocument({ doc, lines }: { doc: InventoryDocumentData; lines: InventoryDocumentLine[] }) {
+export function InventoryDocument({
+  doc,
+  lines,
+  showRates,
+}: {
+  doc: InventoryDocumentData;
+  lines: InventoryDocumentLine[];
+  /** False for users without stock access: the rate, amount and total are left out. */
+  showRates: boolean;
+}) {
   const pages = Array.from({ length: Math.max(1, Math.ceil(lines.length / LINES_PER_PAGE)) }, (_, i) =>
     lines.slice(i * LINES_PER_PAGE, (i + 1) * LINES_PER_PAGE),
   );
-  const total = round2(lines.reduce((s, l) => s + amountOf(l.quantity, l.rate), 0));
+  const total = round2(lines.reduce((s, l) => s + amountOf(l.quantity, l.rate ?? null), 0));
   const [y, m, d] = doc.doc_date.split("-").map(Number);
   const details = [
     { label: "Document no.", value: doc.doc_no },
@@ -92,8 +105,12 @@ export function InventoryDocument({ doc, lines }: { doc: InventoryDocumentData; 
                   <th className="px-3 py-2">Item</th>
                   <th className="px-3 py-2">Unit</th>
                   <th className="px-3 py-2 text-right">Quantity</th>
-                  <th className="px-3 py-2 text-right">Rate (PKR)</th>
-                  <th className="px-3 py-2 text-right">Amount (PKR)</th>
+                  {showRates ? (
+                    <>
+                      <th className="px-3 py-2 text-right">Rate (PKR)</th>
+                      <th className="px-3 py-2 text-right">Amount (PKR)</th>
+                    </>
+                  ) : null}
                 </tr>
               </thead>
               <tbody>
@@ -103,13 +120,17 @@ export function InventoryDocument({ doc, lines }: { doc: InventoryDocumentData; 
                     <td className="px-3 py-1.5">{l.inventory_items.name}</td>
                     <td className="px-3 py-1.5">{l.inventory_items.unit}</td>
                     <td className="whitespace-nowrap px-3 py-1.5 text-right tabular-nums">{qtyText(num(l.quantity))}</td>
-                    <td className="whitespace-nowrap px-3 py-1.5 text-right tabular-nums">{l.rate === null ? "—" : fmtAmt(num(l.rate))}</td>
-                    <td className="whitespace-nowrap px-3 py-1.5 text-right tabular-nums">
-                      {l.rate === null ? "—" : fmtAmt(amountOf(l.quantity, l.rate))}
-                    </td>
+                    {showRates ? (
+                      <>
+                        <td className="whitespace-nowrap px-3 py-1.5 text-right tabular-nums">{l.rate == null ? "-" : fmtAmt(num(l.rate))}</td>
+                        <td className="whitespace-nowrap px-3 py-1.5 text-right tabular-nums">
+                          {l.rate == null ? "-" : fmtAmt(amountOf(l.quantity, l.rate))}
+                        </td>
+                      </>
+                    ) : null}
                   </tr>
                 ))}
-                {p === pages.length - 1 ? (
+                {showRates && p === pages.length - 1 ? (
                   <tr className="border-t-2 border-[#1F3A5F] font-bold text-[#1F3A5F]">
                     <td className="px-3 py-2" colSpan={5}>
                       Total
@@ -123,8 +144,11 @@ export function InventoryDocument({ doc, lines }: { doc: InventoryDocumentData; 
             {p === pages.length - 1 ? (
               <div className="mt-auto grid grid-cols-3 gap-6 pt-8">
                 {["Prepared by", "Approved by", "Received by"].map((s) => (
-                  <div key={s} className="flex h-[24mm] items-end justify-center border border-[#1F3A5F] pb-1.5 text-[0.78rem] font-bold text-[#1F3A5F]">
+                  <div key={s} className="flex h-[24mm] flex-col items-center justify-end border border-[#1F3A5F] pb-1.5 text-[0.78rem] font-bold text-[#1F3A5F]">
                     {s}
+                    {s === "Prepared by" ? (
+                      <span className="max-w-full break-all px-1 text-center text-[0.68rem] font-normal leading-tight">{doc.created_by_email || "-"}</span>
+                    ) : null}
                   </div>
                 ))}
               </div>

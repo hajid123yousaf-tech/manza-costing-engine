@@ -19,17 +19,16 @@ export function AppShell({ children }: { children: ReactNode }) {
 /**
  * Access control (in the browser; the database enforces the same permissions):
  *  - not logged in → /login
- *  - no view access to the page's module → the first module the user can open
+ *  - no view access to the page's module → the first module the user can open (inside Inventory, its first open page)
  *  - no module at all, or no user_roles row → a "No access" page
- *  - view access only → a "View only" notice above the page
+ *  - nothing to add or edit on the page → a "View only" notice above it
  */
 function Gate({ children }: { children: ReactNode }) {
   const pathname = usePathname() || "/";
   const router = useRouter();
-  const { loading, session, role, roleError, can, canOpen, home, signOut } = useAuth();
+  const { loading, session, role, roleError, canOpen, canChange, fallbackFor, signOut } = useAuth();
   const onLogin = pathname === LOGIN_PATH;
-  const pageModule = moduleFor(pathname);
-  const viewOnly = !!pageModule && !can(pageModule, "edit");
+  const viewOnly = !!moduleFor(pathname) && !canChange(pathname);
 
   const target = loading
     ? null
@@ -38,7 +37,7 @@ function Gate({ children }: { children: ReactNode }) {
         ? null
         : `${LOGIN_PATH}?next=${encodeURIComponent(pathname)}`
       : role && (onLogin || !canOpen(pathname))
-        ? home
+        ? fallbackFor(pathname)
         : null;
 
   useEffect(() => {
@@ -99,7 +98,7 @@ function Gate({ children }: { children: ReactNode }) {
           </header>
           {viewOnly ? (
             <p className="mb-4 rounded-xl border border-hairline bg-surface px-4 py-2 text-[0.85rem] text-ink-soft print:hidden">
-              View only — you can look at this module but not change it.
+              View only: you can look at this page but not change it.
             </p>
           ) : null}
           {children}

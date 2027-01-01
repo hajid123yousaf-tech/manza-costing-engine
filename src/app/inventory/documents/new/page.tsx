@@ -4,10 +4,11 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Plus, X } from "lucide-react";
 import { supabase } from "@/lib/supabase";
+import { useAuth } from "@/lib/auth";
 import { fmtAmt, num, round2, todayIso } from "@/lib/ledgers";
-import { DOC_TYPES, amountOf, loadStockItems, qtyText, type DocType, type StockItem } from "@/lib/inventory";
+import { DOC_TYPES, amountOf, docModule, loadItemNames, loadStockItems, qtyText, type DocType, type NamedItem, type Stock } from "@/lib/inventory";
 import { ItemOptions, ItemPicker } from "@/components/inventory/InventoryUI";
-import { Button, ButtonLink, Card, ErrorNote, Field, PageHeader, SectionHeading, Spinner } from "@/components/ui";
+import { Button, ButtonLink, Card, ErrorNote, Field, PageHeader, SectionHeading, Spinner, cn } from "@/components/ui";
 
 interface Line {
   key: number;
@@ -18,18 +19,26 @@ interface Line {
 
 const emptyLine = (key: number): Line => ({ key, item_id: "", quantity: "", rate: "" });
 
-/** A document must not stay posted without its lines: remove it, or void it where deleting is not allowed. */
-async function undoDocument(id: string) {
+/**
+ * A document must not stay posted without its lines: remove it, or void it where deleting is not allowed.
+ * False when neither worked, which can happen for users who may only add.
+ */
+async function undoDocument(id: string): Promise<boolean> {
   const { data } = await supabase.from("inventory_documents").delete().eq("id", id).select("id");
-  if (data?.length) return;
-  await supabase.from("inventory_documents").update({ status: "void", void_reason: "The lines could not be saved" }).eq("id", id);
+  if (data?.length) return true;
+  const { data: voided } = await supabase.from("inventory_documents").update({ status: "void", void_reason: "The lines could not be saved" }).eq("id", id).select("id");
+  return !!voided?.length;
 }
 
 /** New gatepass (?type=gatepass) or utilization (?type=utilization). */
 export default function NewInventoryDocumentPage() {
   const router = useRouter();
+  const { can } = useAuth();
+  /** Without stock access the form shows no stock, rates or amounts. */
+  const showStock = can("inventory", "view");
+  const canGatepass = can("inventory_gatepass", "add");
   const [type, setType] = useState<DocType | null>(null);
-  const [items, setItems] = useState<StockItem[] | null>(null);
+  const [items, setItems] = useState<(NamedItem & Partial<Stock>)[] | null>(null);
   const [form, setForm] = useState(() => ({
     doc_date: todayIso(),
     reference: "",
@@ -45,14 +54,15 @@ export default function NewInventoryDocumentPage() {
   useEffect(() => {
     void (async () => {
       // Read directly rather than via useSearchParams so the page needs no Suspense boundary.
-      setType(new URLSearchParams(window.location.search).get("type") === "utilization" ? "utilization" : "gatepass");
+      const asked = new URLSearchParams(window.location.search).get("type");
+      setType(asked === "utilization" || asked === "gatepass" ? asked : canGatepass ? "gatepass" : "utilization");
       try {
-        setItems(await loadStockItems());
+        setItems(showStock ? await loadStockItems() : await loadItemNames());
       } catch (e) {
         setError(e instanceof Error ? e.message : "Could not load the items.");
       }
     })();
-  }, []);
+  }, [showStock, canGatepass]);
 
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
   const patchLine = (key: number, patch: Partial<Line>) => setLines((list) => list.map((l) => (l.key === key ? { ...l, ...patch } : l)));
@@ -114,9 +124,13 @@ export default function NewInventoryDocumentPage() {
       })),
     );
     if (lineErr) {
-      await undoDocument(documentId);
+      const undone = await undoDocument(documentId);
       setBusy(false);
-      setError(`Not saved: ${lineErr.message}`);
+      setError(
+        undone
+          ? `Not saved: ${lineErr.message}`
+          : `The items were not saved: ${lineErr.message}. An empty document was left in the list. Ask someone with full edit access to void it.`,
+      );
       return;
     }
     router.replace(`/inventory/documents/${documentId}`);
@@ -124,6 +138,15 @@ export default function NewInventoryDocumentPage() {
 
   const total = round2(lines.reduce((s, l) => s + amountOf(l.quantity, l.rate), 0));
   const label = type ? DOC_TYPES[type].label.toLowerCase() : "document";
+
+  if (type && !can(docModule(type), "add")) {
+    return (
+      <Card className="p-6">
+        <p className="mb-4 text-ink">You do not have access to add a {label}.</p>
+        <ButtonLink href="/inventory/documents">Back to documents</ButtonLink>
+      </Card>
+    );
+  }
 
   return (
     <div>
@@ -167,28 +190,32 @@ export default function NewInventoryDocumentPage() {
             <SectionHeading title="Items" />
             <ItemOptions items={items} />
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[46rem] text-left text-[0.9rem]">
+              <table className={cn("w-full text-left text-[0.9rem]", showStock ? "min-w-[46rem]" : "min-w-[28rem]")}>
                 <thead>
                   <tr className="border-b border-hairline text-[0.8rem] text-ink-soft">
                     <th className="px-2 py-2 font-medium">Item</th>
                     <th className="w-[9rem] px-2 py-2 text-right font-medium">Quantity</th>
-                    <th className="w-[9rem] px-2 py-2 text-right font-medium">Rate (PKR)</th>
-                    <th className="w-[9rem] px-2 py-2 text-right font-medium">Amount</th>
+                    {showStock ? (
+                      <>
+                        <th className="w-[9rem] px-2 py-2 text-right font-medium">Rate (PKR)</th>
+                        <th className="w-[9rem] px-2 py-2 text-right font-medium">Amount</th>
+                      </>
+                    ) : null}
                     <th className="px-2 py-2" />
                   </tr>
                 </thead>
                 <tbody>
                   {lines.map((l, i) => {
                     const item = items.find((x) => x.id === l.item_id);
-                    const over = !!item && usedOf(item.id) > item.onHand;
+                    const over = item?.onHand !== undefined && usedOf(item.id) > item.onHand;
                     return (
                       <tr key={l.key} className="border-b border-hairline align-top">
                         <td className="px-2 py-2">
                           <ItemPicker items={items} onPick={(id) => pick(l.key, id)} label={`Line ${i + 1} item`} />
                           {item ? (
                             <p className={over ? "mt-1 text-[0.8rem] font-medium text-draft-ink" : "mt-1 text-[0.8rem] text-ink-soft"}>
-                              Stock on hand: {qtyText(item.onHand)} {item.unit}
-                              {over ? " — quantity is more than the stock" : ""}
+                              {item.onHand === undefined ? `Unit: ${item.unit}` : `Stock on hand: ${qtyText(item.onHand)} ${item.unit}`}
+                              {over ? ". The quantity is more than the stock." : ""}
                             </p>
                           ) : null}
                         </td>
@@ -203,18 +230,22 @@ export default function NewInventoryDocumentPage() {
                             aria-label={`Line ${i + 1} quantity`}
                           />
                         </td>
-                        <td className="px-2 py-2">
-                          <input
-                            type="number"
-                            min="0"
-                            step="0.01"
-                            className="field text-right tabular-nums"
-                            value={l.rate}
-                            onChange={(e) => patchLine(l.key, { rate: e.target.value })}
-                            aria-label={`Line ${i + 1} rate`}
-                          />
-                        </td>
-                        <td className="whitespace-nowrap px-2 py-4 text-right tabular-nums text-ink">{fmtAmt(amountOf(l.quantity, l.rate))}</td>
+                        {showStock ? (
+                          <>
+                            <td className="px-2 py-2">
+                              <input
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                className="field text-right tabular-nums"
+                                value={l.rate}
+                                onChange={(e) => patchLine(l.key, { rate: e.target.value })}
+                                aria-label={`Line ${i + 1} rate`}
+                              />
+                            </td>
+                            <td className="whitespace-nowrap px-2 py-4 text-right tabular-nums text-ink">{fmtAmt(amountOf(l.quantity, l.rate))}</td>
+                          </>
+                        ) : null}
                         <td className="px-2 py-2 text-right">
                           <Button
                             variant="ghost"
@@ -234,7 +265,7 @@ export default function NewInventoryDocumentPage() {
               <Button onClick={() => setLines((list) => [...list, emptyLine(Math.max(0, ...list.map((l) => l.key)) + 1)])}>
                 <Plus size={16} /> Add line
               </Button>
-              <p className="text-[1.05rem] font-bold text-ink">Total: PKR {fmtAmt(total)}</p>
+              {showStock ? <p className="text-[1.05rem] font-bold text-ink">Total: PKR {fmtAmt(total)}</p> : null}
             </div>
           </Card>
 

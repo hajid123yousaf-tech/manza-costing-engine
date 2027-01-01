@@ -1,12 +1,11 @@
 "use client";
 
-import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import { Printer } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { EditOnly } from "@/lib/auth";
-import { dateLabel, fmtAmt, num, periodFor, periodLabel, type Period, type ReportTable } from "@/lib/ledgers";
+import { dateLabel, fmtAmt, num, periodFor, periodLabel, voidedText, type Period, type ReportTable } from "@/lib/ledgers";
 import { fetchAllPages } from "@/lib/ledgersData";
 import {
   ITEM_COLUMNS,
@@ -17,11 +16,13 @@ import {
   isLow,
   qtyText,
   roundQty,
+  subTypeLabel,
   type Direction,
+  type DocType,
   type InventoryItem,
   type InventoryStatus,
 } from "@/lib/inventory";
-import { ItemForm, VoidForm } from "@/components/inventory/InventoryUI";
+import { DocumentRef, ItemForm, VoidForm } from "@/components/inventory/InventoryUI";
 import { PeriodFilter, PrintReport } from "@/components/ledgers/LedgerUI";
 import { Button, ButtonLink, Card, ErrorNote, PageHeader, Pill, SectionHeading, Spinner, SuccessNote, cn } from "@/components/ui";
 
@@ -43,8 +44,10 @@ interface LedgerRow extends PostedEntry {
   note: string | null;
   status: InventoryStatus;
   void_reason: string | null;
+  created_by_email: string | null;
+  voided_by_email: string | null;
   document_id: string | null;
-  inventory_documents: { doc_no: string } | null;
+  inventory_documents: { doc_no: string; doc_type: DocType } | null;
 }
 
 interface Loaded {
@@ -74,7 +77,7 @@ export default function InventoryItemPage() {
       ),
       fetchAllPages<LedgerRow>(
         "inventory_entries",
-        "id, entry_date, direction, reason, quantity, rate, party, reference_no, note, status, void_reason, document_id, inventory_documents(doc_no)",
+        "id, entry_date, direction, reason, quantity, rate, party, reference_no, note, status, void_reason, created_by_email, voided_by_email, document_id, inventory_documents(doc_no, doc_type)",
         ORDER,
         (q) => {
           let f = q.eq("item_id", id);
@@ -191,7 +194,7 @@ export default function InventoryItemPage() {
   return (
     <>
       <div className="print:hidden">
-        <PageHeader title={item.name} description={[categoryLabel(item.category), `Unit: ${item.unit}`, item.notes].filter(Boolean).join(" · ")}>
+        <PageHeader title={item.name} description={[categoryLabel(item.category), subTypeLabel(item), `Unit: ${item.unit}`, item.notes].filter(Boolean).join(" · ")}>
           {!item.is_active ? <Pill>Inactive</Pill> : null}
           <ButtonLink href="/inventory" variant="ghost">
             All items
@@ -260,6 +263,7 @@ export default function InventoryItemPage() {
                   <th className="px-3 py-3 text-right font-medium">Rate</th>
                   <th className="px-3 py-3 text-right font-medium">Amount</th>
                   <th className="px-3 py-3 text-right font-medium">Balance</th>
+                  <th className="px-3 py-3 font-medium">By</th>
                   <th className="px-3 py-3" />
                 </tr>
               </thead>
@@ -270,7 +274,7 @@ export default function InventoryItemPage() {
                     Opening balance
                   </td>
                   <td className="px-3 py-2 text-right tabular-nums">{qtyText(view.opening)}</td>
-                  <td />
+                  <td colSpan={2} />
                 </tr>
                 {view.lines.map((r) => {
                   const isVoid = r.status === "void";
@@ -282,24 +286,19 @@ export default function InventoryItemPage() {
                       <td className="px-3 py-2">
                         <span className={cn("text-ink", isVoid && "line-through opacity-60")}>{r.reason || "—"}</span>
                         {r.note ? <span className="block text-[0.78rem] text-ink-soft">{r.note}</span> : null}
-                        {isVoid ? <span className="block text-[0.78rem] text-danger-ink">Void: {r.void_reason}</span> : null}
+                        {isVoid ? <span className="block text-[0.78rem] text-danger-ink">{voidedText(r)}</span> : null}
                       </td>
                       <td className={cell}>{r.party || "—"}</td>
                       <td className={cell}>{r.reference_no || "—"}</td>
                       <td className="whitespace-nowrap px-3 py-2">
-                        {r.document_id ? (
-                          <Link href={`/inventory/documents/${r.document_id}`} className="font-medium text-ink underline underline-offset-2">
-                            {r.inventory_documents?.doc_no ?? "Open"}
-                          </Link>
-                        ) : (
-                          "—"
-                        )}
+                        <DocumentRef id={r.document_id} doc={r.inventory_documents} />
                       </td>
                       <td className={number}>{r.direction === "in" ? qtyText(num(r.quantity)) : ""}</td>
                       <td className={number}>{r.direction === "out" ? qtyText(num(r.quantity)) : ""}</td>
                       <td className={number}>{r.rate === null ? "—" : fmtAmt(num(r.rate))}</td>
                       <td className={number}>{r.rate === null ? "—" : fmtAmt(amountOf(r.quantity, r.rate))}</td>
                       <td className="whitespace-nowrap px-3 py-2 text-right font-semibold tabular-nums text-ink">{isVoid ? "" : qtyText(r.balance)}</td>
+                      <td className="whitespace-nowrap px-3 py-2 text-[0.8rem] text-ink-soft">{r.created_by_email || "-"}</td>
                       <td className="px-3 py-1.5 text-right">
                         {!isVoid && !r.document_id ? (
                           <EditOnly>
@@ -325,7 +324,7 @@ export default function InventoryItemPage() {
                   <td className="px-3 py-2 text-right tabular-nums">{qtyText(view.totalOut)}</td>
                   <td colSpan={2} />
                   <td className="px-3 py-2 text-right tabular-nums">{qtyText(view.closing)}</td>
-                  <td />
+                  <td colSpan={2} />
                 </tr>
               </tbody>
             </table>

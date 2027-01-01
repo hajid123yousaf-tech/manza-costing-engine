@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useParams } from "next/navigation";
-import { EditOnly, useAuth } from "@/lib/auth";
+import { AddOrEdit, useAuth } from "@/lib/auth";
 import { downloadReportExcel } from "@/lib/ledgersExcel";
 import { employeeEntries, employeeLabel, useEmployeeLedgerSource } from "@/lib/employeeLedger";
 import { buildLedger, fmtAmt, fmtBal, inPeriod, ledgerTable, periodFor, periodLabel, round2, type Period } from "@/lib/ledgers";
@@ -79,9 +79,9 @@ export default function EmployeeLedgerPage() {
                   }
                 >
                   {can("salary", "view") ? <ButtonLink href="/attendance-salary/advances">Advances</ButtonLink> : null}
-                  <EditOnly>
+                  <AddOrEdit>
                     <ButtonLink href="/ledgers/vouchers">New payment voucher</ButtonLink>
-                  </EditOnly>
+                  </AddOrEdit>
                 </ExportButtons>
               }
             />

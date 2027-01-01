@@ -89,7 +89,8 @@ export function clearVoucherCache() {
 const VOUCHER_COLUMNS =
   "id, voucher_no, voucher_type, voucher_date, supplier_id, expense_category_id, employee_id, payment_mode, " +
   "bank_account_id, to_mode, to_bank_account_id, amount, currency, exchange_rate, amount_pkr, description, " +
-  "reference_no, due_date, status, void_reason, created_at";
+  "reference_no, due_date, status, void_reason, created_at, " +
+  "created_by_email, voided_by_email, voided_at";
 
 async function fetchAllVouchers(): Promise<LedgerVoucher[]> {
   const rows = await fetchAllPages<LedgerVoucher>("ledger_vouchers", VOUCHER_COLUMNS, [

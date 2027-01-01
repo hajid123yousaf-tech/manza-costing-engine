@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { History, Pencil, RotateCcw, X } from "lucide-react";
-import { EditOnly } from "@/lib/auth";
+import { AddOrEdit, EditOnly, useAuth } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
 import { clearVoucherCache, useLedgerData, type LedgerData } from "@/lib/ledgersData";
 import { downloadReportExcel } from "@/lib/ledgersExcel";
@@ -18,6 +18,7 @@ import {
   periodLabel,
   rateFor,
   todayIso,
+  voidedText,
   voucherParticulars,
   voucherTypeMeta,
   type LedgerAuditEntry,
@@ -164,6 +165,8 @@ function buildPayload(f: FormState, data: LedgerData): { payload?: Record<string
 /* ---------- Page ---------- */
 
 export default function VouchersPage() {
+  const { can } = useAuth();
+  const canEdit = can("ledgers", "edit");
   const { data, lookups: L, error, setError, loading, reload } = useLedgerData();
   const [form, setForm] = useState<FormState | null>(null);
   const [saving, setSaving] = useState(false);
@@ -186,7 +189,7 @@ export default function VouchersPage() {
     const v = id ? data.vouchers.find((x) => x.id === id) : null;
     void (async () => {
       setDeepLinkDone(true);
-      if (!id) return;
+      if (!id || !canEdit) return;
       if (!v) {
         setError("That voucher was not found.");
         return;
@@ -199,7 +202,7 @@ export default function VouchersPage() {
       }
       setForm(formFromVoucher(v));
     })();
-  }, [data, deepLinkDone, setError]);
+  }, [data, deepLinkDone, setError, canEdit]);
 
   function closeForm() {
     setForm(null);
@@ -317,7 +320,7 @@ export default function VouchersPage() {
     setError(null);
     const { error: err } = await supabase
       .from("ledger_vouchers")
-      .update({ status: "void", void_reason: reason, voided_at: new Date().toISOString() })
+      .update({ status: "void", void_reason: reason })
       .eq("id", v.id);
     clearVoucherCache();
     if (err) {
@@ -334,7 +337,7 @@ export default function VouchersPage() {
     setError(null);
     const { error: err } = await supabase
       .from("ledger_vouchers")
-      .update({ status: "posted", void_reason: null, voided_at: null })
+      .update({ status: "posted", void_reason: null })
       .eq("id", v.id);
     clearVoucherCache();
     if (err) {
@@ -351,7 +354,7 @@ export default function VouchersPage() {
     <>
       <div className="print:hidden">
         <PageHeader title="Vouchers" description="Every bill, payment, debit note, expense, receipt and transfer.">
-          <EditOnly>
+          <AddOrEdit>
             {!form ? (
               <Button
                 variant="primary"
@@ -363,7 +366,7 @@ export default function VouchersPage() {
                 New voucher
               </Button>
             ) : null}
-          </EditOnly>
+          </AddOrEdit>
         </PageHeader>
 
         {error ? <ErrorNote message={error} /> : null}
@@ -373,7 +376,7 @@ export default function VouchersPage() {
           error ? null : <Spinner label="Loading vouchers…" />
         ) : (
           <>
-            <EditOnly>
+            <AddOrEdit>
               {form ? (
                 <VoucherForm
                   form={form}
@@ -385,7 +388,7 @@ export default function VouchersPage() {
                   onCancel={closeForm}
                 />
               ) : null}
-            </EditOnly>
+            </AddOrEdit>
 
             <Card className="mb-5 p-5">
               <div className="flex flex-col gap-4">
@@ -455,6 +458,7 @@ export default function VouchersPage() {
                       <th className="px-4 py-3 font-medium">Reference</th>
                       <th className="px-4 py-3 text-right font-medium">Amount</th>
                       <th className="px-4 py-3 text-right font-medium">PKR</th>
+                      <th className="px-4 py-3 font-medium">By</th>
                       <th className="px-4 py-3 font-medium">Status</th>
                       <th className="px-4 py-3 font-medium" />
                     </tr>
@@ -480,7 +484,7 @@ export default function VouchersPage() {
                               {v.employee_id ? ` · Employee: ${employeeName.get(v.employee_id) ?? "—"}` : ""}
                             </span>
                             {isVoid ? (
-                              <span className="block text-[0.78rem] text-danger-ink">Void: {v.void_reason}</span>
+                              <span className="block text-[0.78rem] text-danger-ink">{voidedText(v)}</span>
                             ) : null}
                           </td>
                           <td className={cn("px-4 py-2.5 text-ink-soft", isVoid && "line-through opacity-60")}>{v.reference_no || "—"}</td>
@@ -490,6 +494,7 @@ export default function VouchersPage() {
                           <td className={cn("whitespace-nowrap px-4 py-2.5 text-right tabular-nums text-ink-soft", isVoid && "line-through opacity-60")}>
                             {fmtAmt(v.amount_pkr)}
                           </td>
+                          <td className="whitespace-nowrap px-4 py-2.5 text-[0.82rem] text-ink-soft">{v.created_by_email || "-"}</td>
                           <td className="px-4 py-2.5">
                             <Pill tone={isVoid ? "neutral" : "mint"}>{isVoid ? "Void" : "Posted"}</Pill>
                           </td>
@@ -550,7 +555,7 @@ export default function VouchersPage() {
                     })}
                     {filtered.length === 0 ? (
                       <tr>
-                        <td colSpan={8} className="px-4 py-8 text-center text-[0.9rem] text-ink-soft">
+                        <td colSpan={9} className="px-4 py-8 text-center text-[0.9rem] text-ink-soft">
                           No vouchers match these filters.
                         </td>
                       </tr>
@@ -961,7 +966,7 @@ function HistoryDrawer({
     void (async () => {
       const { data, error } = await supabase
         .from("ledger_audit_log")
-        .select("id, voucher_id, action, old_data, new_data, changed_at")
+        .select("id, voucher_id, action, old_data, new_data, changed_at, user_email")
         .eq("voucher_id", voucher.id)
         .order("changed_at", { ascending: true });
       if (error) setErr(error.message);
@@ -977,6 +982,8 @@ function HistoryDrawer({
           <div>
             <h2 className="text-[1.15rem] font-semibold text-ink">History · {voucher.voucher_no ?? "—"}</h2>
             <p className="text-[0.85rem] text-ink-soft">{voucherParticulars(voucher, L)}</p>
+            <p className="break-words text-[0.85rem] text-ink-soft">By: {voucher.created_by_email || "-"}</p>
+            {voucher.status === "void" ? <p className="break-words text-[0.85rem] text-danger-ink">{voidedText(voucher)}</p> : null}
           </div>
           <Button variant="ghost" className="px-2.5" onClick={onClose}>
             <X size={18} />
@@ -1007,6 +1014,7 @@ function HistoryDrawer({
                   <span className="text-[0.92rem] font-semibold text-ink">{title}</span>
                   <span className="text-[0.78rem] text-ink-soft">{new Date(e.changed_at).toLocaleString("en-GB")}</span>
                 </div>
+                <p className="mb-2 break-all text-[0.78rem] text-ink-soft">By: {e.user_email || "-"}</p>
                 <dl className="space-y-1 text-[0.84rem]">
                   {changed.map((k) => (
                     <div key={k} className="grid grid-cols-[7.5rem_1fr] gap-2">

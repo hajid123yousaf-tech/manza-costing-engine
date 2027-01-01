@@ -2,20 +2,23 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { EditOnly } from "@/lib/auth";
+import { AddOrEdit, EditOnly, useAuth } from "@/lib/auth";
 import { fmtAmt, round2 } from "@/lib/ledgers";
-import { CATEGORIES, categoryLabel, isLow, loadStockItems, qtyText, type Category, type StockItem } from "@/lib/inventory";
+import { CATEGORIES, SUB_TYPES, categoryLabel, isLow, loadStockItems, qtyText, subTypeLabel, type Category, type StockItem } from "@/lib/inventory";
 import { ItemForm, Tabs } from "@/components/inventory/InventoryUI";
 import { Button, ButtonLink, Card, ErrorNote, PageHeader, Pill, Spinner, SuccessNote, cn } from "@/components/ui";
 
 const TABS: { value: Category | "all"; label: string }[] = [{ value: "all", label: "All" }, ...CATEGORIES];
 
 export default function InventoryPage() {
+  const { can } = useAuth();
   const [items, setItems] = useState<StockItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [tab, setTab] = useState<Category | "all">("all");
+  /** A type within the chosen category. */
+  const [subType, setSubType] = useState("all");
   const [search, setSearch] = useState("");
   const [showInactive, setShowInactive] = useState(false);
 
@@ -34,28 +37,34 @@ export default function InventoryPage() {
     })();
   }, [load]);
 
-  /** Active items only, whatever the filters show. */
+  const types = tab === "all" ? [] : SUB_TYPES[tab];
+
+  /** Active items only. A chosen type narrows the total of its category. */
   const totals = useMemo(
     () =>
       CATEGORIES.map((c) => {
-        const list = (items ?? []).filter((i) => i.is_active && i.category === c.value);
-        return { ...c, count: list.length, value: round2(list.reduce((s, i) => s + i.value, 0)) };
+        const byType = c.value === tab && subType !== "all";
+        const list = (items ?? []).filter((i) => i.is_active && i.category === c.value && (!byType || i.sub_type === subType));
+        const type = byType ? SUB_TYPES[c.value].find((t) => t.value === subType)?.label : undefined;
+        return { ...c, type, count: list.length, value: round2(list.reduce((s, i) => s + i.value, 0)) };
       }),
-    [items],
+    [items, tab, subType],
   );
 
   const q = search.trim().toLowerCase();
-  const shown = (items ?? []).filter((i) => (tab === "all" || i.category === tab) && (!q || i.name.toLowerCase().includes(q)));
+  const shown = (items ?? []).filter((i) => (tab === "all" || i.category === tab) && (subType === "all" || i.sub_type === subType) && (!q || i.name.toLowerCase().includes(q)));
 
   return (
     <div>
       <PageHeader title="Inventory" description="Stock on hand and its value, item by item. Amounts in PKR.">
-        <EditOnly>
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <AddOrEdit>
             <ButtonLink href="/inventory/entries/new?direction=in">Stock In</ButtonLink>
             <ButtonLink href="/inventory/entries/new?direction=out">Stock Out</ButtonLink>
-            <ButtonLink href="/inventory/documents/new?type=gatepass">Gatepass</ButtonLink>
-            <ButtonLink href="/inventory/documents/new?type=utilization">Utilization</ButtonLink>
+          </AddOrEdit>
+          {can("inventory_gatepass", "add") ? <ButtonLink href="/inventory/documents/new?type=gatepass">Gatepass</ButtonLink> : null}
+          {can("inventory_utilization", "add") ? <ButtonLink href="/inventory/documents/new?type=utilization">Utilization</ButtonLink> : null}
+          <EditOnly>
             <Button
               variant="primary"
               onClick={() => {
@@ -65,8 +74,8 @@ export default function InventoryPage() {
             >
               Add item
             </Button>
-          </div>
-        </EditOnly>
+          </EditOnly>
+        </div>
       </PageHeader>
 
       {error ? <ErrorNote message={error} /> : null}
@@ -94,13 +103,21 @@ export default function InventoryPage() {
                 <p className="mt-1 text-[1.2rem] font-bold tabular-nums text-ink">{fmtAmt(t.value)}</p>
                 <p className="text-[0.8rem] text-ink-soft">
                   {t.count} item{t.count === 1 ? "" : "s"}
+                  {t.type ? ` · ${t.type}` : ""}
                 </p>
               </Card>
             ))}
           </div>
 
           <div className="mb-5 flex flex-wrap items-center gap-3">
-            <Tabs tabs={TABS} value={tab} onChange={setTab} />
+            <Tabs
+              tabs={TABS}
+              value={tab}
+              onChange={(t) => {
+                setTab(t);
+                setSubType("all");
+              }}
+            />
             <input
               className="field max-w-[16rem]"
               placeholder="Search items"
@@ -112,6 +129,24 @@ export default function InventoryPage() {
               <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} />
               Show inactive
             </label>
+            {types.length > 0 ? (
+              <div className="flex w-full flex-wrap gap-1.5">
+                {[{ value: "all", label: "All" }, ...types].map((t) => (
+                  <button
+                    key={t.value}
+                    type="button"
+                    aria-pressed={subType === t.value}
+                    onClick={() => setSubType(t.value)}
+                    className={cn(
+                      "rounded-full border px-2.5 py-1 text-[0.78rem] font-medium transition-colors",
+                      subType === t.value ? "border-ink bg-ink text-white" : "border-hairline bg-surface text-ink-soft hover:text-ink",
+                    )}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            ) : null}
           </div>
 
           <Card className="overflow-hidden">
@@ -121,6 +156,7 @@ export default function InventoryPage() {
                   <tr className="border-b border-hairline text-[0.78rem] font-medium text-ink-soft">
                     <th className="px-4 py-3 font-medium">Item</th>
                     <th className="px-4 py-3 font-medium">Category</th>
+                    <th className="px-4 py-3 font-medium">Type</th>
                     <th className="px-4 py-3 font-medium">Unit</th>
                     <th className="px-4 py-3 text-right font-medium">Stock on hand</th>
                     <th className="px-4 py-3 text-right font-medium">Last rate</th>
@@ -140,6 +176,7 @@ export default function InventoryPage() {
                           </Link>
                         </td>
                         <td className="px-4 py-2.5 text-ink-soft">{categoryLabel(i.category)}</td>
+                        <td className="px-4 py-2.5 text-ink-soft">{subTypeLabel(i) ?? "-"}</td>
                         <td className="px-4 py-2.5 text-ink-soft">{i.unit}</td>
                         <td className={cn("whitespace-nowrap px-4 py-2.5 text-right font-semibold tabular-nums", low ? "text-danger-ink" : "text-ink")}>
                           {qtyText(i.onHand)}
@@ -163,7 +200,7 @@ export default function InventoryPage() {
                   })}
                   {shown.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="px-4 py-8 text-center text-[0.9rem] text-ink-soft">
+                      <td colSpan={9} className="px-4 py-8 text-center text-[0.9rem] text-ink-soft">
                         {items.length === 0 ? "No items yet." : "No items match."}
                       </td>
                     </tr>
