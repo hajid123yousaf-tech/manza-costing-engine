@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Settings } from "lucide-react";
 import { EditOnly } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
-import { fetchCompanyPolicy, formatTime12, fromTimeInputValue, toTimeInputValue } from "@/lib/attendanceSalary";
+import { LATE_GRACE_MINUTES, OVERTIME_MIN_MINUTES, fetchCompanyPolicy, formatTime12, fromTimeInputValue, toTimeInputValue } from "@/lib/attendanceSalary";
 import { formatNumber } from "@/lib/format";
 import {
   DEFAULT_COMPANY_POLICY,
@@ -86,11 +86,11 @@ export function CompanyPolicyCard() {
     { label: "Standard Hours / Day", value: `${formatNumber(policy.standard_hours)} hrs` },
     {
       label: "Overtime Threshold",
-      value: `After ${formatNumber(policy.overtime_threshold_hours)} hrs/day`,
+      value: `From ${OVERTIME_MIN_MINUTES} minutes after shift end`,
     },
     { label: "Overtime Rate", value: `${formatNumber(policy.overtime_multiplier)}x hourly rate` },
     { label: "Undertime Tolerance", value: `${policy.undertime_tolerance_minutes} minutes` },
-    { label: "Grace Period", value: "Per employee (set in Employee Master)" },
+    { label: "Grace Period", value: `Late up to ${LATE_GRACE_MINUTES} minutes is not deducted` },
     {
       label: "Sunday",
       value: policy.sunday_paid_leave

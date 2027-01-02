@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { EditOnly, useAuth } from "@/lib/auth";
 import { clearCache } from "@/lib/dataCache";
 import { supabase } from "@/lib/supabase";
-import { EMPLOYEE_COLUMNS, fetchCompanyPolicy, formatTime12, fromTimeInputValue, toTimeInputValue, type EmployeeRow } from "@/lib/attendanceSalary";
+import { EMPLOYEE_COLUMNS, LATE_GRACE_MINUTES, fetchCompanyPolicy, formatTime12, fromTimeInputValue, toTimeInputValue, type EmployeeRow } from "@/lib/attendanceSalary";
 import {
   DEFAULT_COMPANY_POLICY,
   PAY_TYPES,
@@ -374,7 +374,7 @@ export default function EmployeesPage() {
               </label>
             </div>
             {newEmp.time_tracking_enabled ? (
-              <Field label="Grace period (minutes)" hint="Late arrivals within this many minutes aren't deducted.">
+              <Field label="Grace period (minutes)" hint={`Not used. Late up to ${LATE_GRACE_MINUTES} minutes is not deducted, for every employee.`}>
                 <input
                   type="number"
                   step="1"

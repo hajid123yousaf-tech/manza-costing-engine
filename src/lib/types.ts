@@ -142,7 +142,7 @@ export interface Employee {
   /** "HH:MM:SS", or null to use the company policy shift. */
   shift_end: string | null;
   time_tracking_enabled: boolean;
-  /** Daily grace period, in minutes, before a late check-in counts toward short-time deduction. */
+  /** Not used in any calculation: LATE_GRACE_MINUTES applies to everyone. */
   grace_minutes: number;
   /** Whether Sunday work counts as overtime for this employee. */
   sunday_overtime: boolean;

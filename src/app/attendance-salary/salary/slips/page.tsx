@@ -219,7 +219,12 @@ function SalarySlip({ slip, periodDate, draft }: { slip: Slip; periodDate: strin
   const deductionDaysAmount = isMonthly ? round2(l.base_pay - l.gross_salary) : 0;
   const totalEarnings = round2(l.base_pay + l.overtime_amount + l.mess_allowance);
   const totalDeductions = round2(deductionDaysAmount + l.advance_repayment + l.short_time_deduction);
-  const otHours = stats.overtimeMinutes / 60;
+  const otHours = stats.countedOvertimeMinutes / 60;
+  const minutes = [
+    { label: "Late", raw: stats.lateMinutes, counted: stats.countedLateMinutes },
+    { label: "Left early", raw: stats.earlyLeaveMinutes, counted: stats.countedEarlyLeaveMinutes },
+    { label: "Overtime", raw: stats.overtimeMinutes, counted: stats.countedOvertimeMinutes },
+  ].filter((m) => m.raw > 0);
 
   return (
     <article className="salary-slip w-full max-w-[210mm] rounded-2xl border border-hairline bg-white p-8 text-[#000] shadow-sm print:max-w-none print:rounded-none print:border-0 print:p-0 print:shadow-none">
@@ -269,6 +274,14 @@ function SalarySlip({ slip, periodDate, draft }: { slip: Slip; periodDate: strin
               <td className="v">{otHours > 0 ? formatNumber(otHours, 1) : ""}</td>
             </tr>
           ) : null}
+          {minutes.map((m) => (
+            <tr key={m.label}>
+              <th>{m.label} (minutes)</th>
+              <td className="v">{m.raw}</td>
+              <th>{m.label} counted</th>
+              <td className="v">{m.counted}</td>
+            </tr>
+          ))}
           {isMonthly ? (
             <tr>
               <th>Leave days (salary sheet)</th>

@@ -16,6 +16,7 @@ import {
   formatTime12,
   fromTimeInputValue,
   isSundayIso,
+  minutesText,
   monthInputToPeriod,
   monthLabel,
   monthRange,
@@ -462,11 +463,17 @@ export default function AttendancePage() {
                               check_out: d.check_out || null,
                             });
                             const parts: string[] = [];
-                            if (flags.lateMinutes > 0) parts.push(`Late ${flags.lateMinutes}m`);
-                            if (flags.earlyLeaveMinutes > 0) parts.push(`Early ${flags.earlyLeaveMinutes}m`);
-                            if (flags.overtimeMinutes > 0) parts.push(`OT ${flags.overtimeMinutes}m`);
+                            if (flags.lateMinutes > 0) parts.push(minutesText("Late", flags.lateMinutes, flags.countedLateMinutes));
+                            if (flags.earlyLeaveMinutes > 0) parts.push(minutesText("Left early", flags.earlyLeaveMinutes, flags.countedEarlyLeaveMinutes));
+                            if (flags.overtimeMinutes > 0) parts.push(minutesText("Overtime", flags.overtimeMinutes, flags.countedOvertimeMinutes));
                             return parts.length ? (
-                              <span className="text-[0.8rem] text-ink-soft">{parts.join(" · ")}</span>
+                              <span className="text-[0.8rem] text-ink-soft">
+                                {parts.map((p) => (
+                                  <span key={p} className="block whitespace-nowrap">
+                                    {p}
+                                  </span>
+                                ))}
+                              </span>
                             ) : (
                               <span className="text-ink-soft">—</span>
                             );
@@ -561,7 +568,9 @@ function SummarySection({ title, rows }: { title: string; rows: MonthlySummaryRo
               <th className="px-3 py-2 text-right font-medium">Leave</th>
               <th className="px-3 py-2 text-right font-medium">Half day</th>
               <th className="px-3 py-2 text-right font-medium">Late (min)</th>
+              <th className="px-3 py-2 text-right font-medium">Late counted</th>
               <th className="px-3 py-2 text-right font-medium">OT (min)</th>
+              <th className="px-3 py-2 text-right font-medium">OT counted</th>
               <th className="px-3 py-2 text-right font-medium">Short time</th>
               <th className="px-3 py-2 text-right font-medium">Overtime</th>
             </tr>
@@ -578,7 +587,9 @@ function SummarySection({ title, rows }: { title: string; rows: MonthlySummaryRo
                 <td className="px-3 py-2 text-right">{r.leave}</td>
                 <td className="px-3 py-2 text-right">{r.halfDay}</td>
                 <td className="px-3 py-2 text-right">{r.lateMinutes}</td>
+                <td className="px-3 py-2 text-right">{r.countedLateMinutes}</td>
                 <td className="px-3 py-2 text-right">{r.overtimeMinutes}</td>
+                <td className="px-3 py-2 text-right">{r.countedOvertimeMinutes}</td>
                 <td className="px-3 py-2 text-right">{formatMoney(r.shortTimeAmount, "PKR")}</td>
                 <td className="px-3 py-2 text-right">{formatMoney(r.overtimeAmount, "PKR")}</td>
               </tr>
@@ -592,7 +603,9 @@ function SummarySection({ title, rows }: { title: string; rows: MonthlySummaryRo
               <td className="px-3 py-3 text-right">{t.leave}</td>
               <td className="px-3 py-3 text-right">{t.halfDay}</td>
               <td className="px-3 py-3 text-right">{t.lateMinutes}</td>
+              <td className="px-3 py-3 text-right">{t.countedLateMinutes}</td>
               <td className="px-3 py-3 text-right">{t.overtimeMinutes}</td>
+              <td className="px-3 py-3 text-right">{t.countedOvertimeMinutes}</td>
               <td className="px-3 py-3 text-right">{formatMoney(t.shortTimeAmount, "PKR")}</td>
               <td className="px-3 py-3 text-right">{formatMoney(t.overtimeAmount, "PKR")}</td>
             </tr>
@@ -689,7 +702,9 @@ function MonthlySummarySection({ title, rows }: { title: string; rows: MonthlySu
             <th className="v">Leave</th>
             <th className="v">Half day</th>
             <th className="v">Late (min)</th>
+            <th className="v">Late counted</th>
             <th className="v">OT (min)</th>
+            <th className="v">OT counted</th>
             <th className="v">Short time</th>
             <th className="v">Overtime</th>
           </tr>
@@ -704,7 +719,9 @@ function MonthlySummarySection({ title, rows }: { title: string; rows: MonthlySu
               <td className="v">{r.leave}</td>
               <td className="v">{r.halfDay}</td>
               <td className="v">{r.lateMinutes}</td>
+              <td className="v">{r.countedLateMinutes}</td>
               <td className="v">{r.overtimeMinutes}</td>
+              <td className="v">{r.countedOvertimeMinutes}</td>
               <td className="v">{formatNumber(r.shortTimeAmount, 2)}</td>
               <td className="v b">{formatNumber(r.overtimeAmount, 2)}</td>
             </tr>
@@ -718,7 +735,9 @@ function MonthlySummarySection({ title, rows }: { title: string; rows: MonthlySu
             <th className="v">{t.leave}</th>
             <th className="v">{t.halfDay}</th>
             <th className="v">{t.lateMinutes}</th>
+            <th className="v">{t.countedLateMinutes}</th>
             <th className="v">{t.overtimeMinutes}</th>
+            <th className="v">{t.countedOvertimeMinutes}</th>
             <th className="v">{formatNumber(t.shortTimeAmount, 2)}</th>
             <th className="v">{formatNumber(t.overtimeAmount, 2)}</th>
           </tr>

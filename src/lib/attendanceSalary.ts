@@ -3,7 +3,6 @@ import {
   DEFAULT_COMPANY_POLICY,
   type AdvanceTransaction,
   type AttendanceRecord,
-  type AttendanceStatus,
   type CompanyPolicy,
   type Employee,
 } from "./types";
@@ -189,39 +188,44 @@ function getPolicyDailyRate(
   return getHourlyRate(employee, policy) * (Number(policy.standard_hours) || 0);
 }
 
+/** Late up to this many minutes is not deducted. Later than this, every late minute is. */
+export const LATE_GRACE_MINUTES = 15;
+/** Overtime shorter than this does not count. From here on, every overtime minute does. */
+export const OVERTIME_MIN_MINUTES = 60;
+
+/** Each figure comes as the raw minutes and as the minutes that count for pay. */
 export interface DayFlags {
   isSunday: boolean;
-  /** max(0, check_in - effective shift start - grace_minutes). */
+  /** Check in minus shift start. */
   lateMinutes: number;
-  /** max(0, effective shift end - check_out). */
+  countedLateMinutes: number;
+  /** Shift end minus check out. */
   earlyLeaveMinutes: number;
-  /** lateMinutes + earlyLeaveMinutes, before the undertime tolerance is applied. */
-  shortfallMinutes: number;
-  /** shortfallMinutes after applying the policy's undertime_mode/tolerance. */
-  countedShortfallMinutes: number;
-  /** max(0, worked_minutes - overtime_threshold_hours*60); 0 unless both check_in/out exist and status is present/half_day. */
+  /** After the policy's undertime tolerance and mode, which apply to leaving early only. */
+  countedEarlyLeaveMinutes: number;
+  /** Check out minus shift end. */
   overtimeMinutes: number;
-  workedMinutes: number | null;
+  countedOvertimeMinutes: number;
 }
 
 const blankDayFlags = (isSunday: boolean): DayFlags => ({
   isSunday,
   lateMinutes: 0,
+  countedLateMinutes: 0,
   earlyLeaveMinutes: 0,
-  shortfallMinutes: 0,
-  countedShortfallMinutes: 0,
+  countedEarlyLeaveMinutes: 0,
   overtimeMinutes: 0,
-  workedMinutes: null,
+  countedOvertimeMinutes: 0,
 });
 
 /**
- * One day's lateness/early-leave/overtime flags for a tracked, non-Sunday
- * employee day — the shared basis for both the Attendance daily view's
- * per-row flags and computeMonthlyAttendanceStats, so the two never drift.
+ * The one place where the late and overtime rules are applied, for one weekday
+ * of one tracked employee. The Attendance page uses it directly, and salary
+ * generation, slips, prints and exports through computeMonthlyAttendanceStats.
  * Returns all-zero flags for Sundays or when time tracking is disabled.
  */
 export function computeDayFlags(
-  employee: Pick<Employee, "shift_start" | "shift_end" | "time_tracking_enabled" | "grace_minutes">,
+  employee: Pick<Employee, "shift_start" | "shift_end" | "time_tracking_enabled">,
   policy: CompanyPolicy,
   date: string,
   record: Pick<AttendanceRecord, "status" | "check_in" | "check_out"> | null | undefined,
@@ -230,40 +234,39 @@ export function computeDayFlags(
   if (!record || isSunday || !employee.time_tracking_enabled) return blankDayFlags(isSunday);
 
   const { startMin, endMin } = effectiveShiftMinutes(employee, policy);
-  const grace = Number(employee.grace_minutes) || 0;
   const ci = timeToMinutes(record.check_in);
   const co = timeToMinutes(record.check_out);
 
-  const lateMinutes = ci !== null ? Math.max(0, ci - startMin - grace) : 0;
-  const earlyLeaveMinutes = co !== null ? Math.max(0, endMin - co) : 0;
-  const shortfallMinutes = lateMinutes + earlyLeaveMinutes;
-  const tolerance = Number(policy.undertime_tolerance_minutes) || 0;
-  const countedShortfallMinutes =
-    policy.undertime_mode === "excess_only"
-      ? Math.max(0, shortfallMinutes - tolerance)
-      : shortfallMinutes <= tolerance
-        ? 0
-        : shortfallMinutes;
+  const lateMinutes = ci !== null ? Math.max(0, ci - startMin) : 0;
+  const countedLateMinutes = lateMinutes > LATE_GRACE_MINUTES ? lateMinutes : 0;
 
-  let workedMinutes: number | null = null;
-  let overtimeMinutes = 0;
-  const statusNeedsTime: AttendanceStatus[] = ["present", "half_day"];
-  if (ci !== null && co !== null && statusNeedsTime.includes(record.status)) {
-    workedMinutes = co - ci;
-    const otThresholdMin = (Number(policy.overtime_threshold_hours) || 0) * 60;
-    overtimeMinutes = Math.max(0, workedMinutes - otThresholdMin);
-  }
+  const earlyLeaveMinutes = co !== null ? Math.max(0, endMin - co) : 0;
+  const tolerance = Number(policy.undertime_tolerance_minutes) || 0;
+  const countedEarlyLeaveMinutes =
+    policy.undertime_mode === "excess_only"
+      ? Math.max(0, earlyLeaveMinutes - tolerance)
+      : earlyLeaveMinutes <= tolerance
+        ? 0
+        : earlyLeaveMinutes;
+
+  // A shift that ends before it starts (5:00 AM typed for 5:00 PM) would turn the whole day into overtime.
+  const worked = record.status === "present" || record.status === "half_day";
+  const overtimeMinutes = worked && ci !== null && co !== null && endMin > startMin ? Math.max(0, co - endMin) : 0;
+  const countedOvertimeMinutes = overtimeMinutes >= OVERTIME_MIN_MINUTES ? overtimeMinutes : 0;
 
   return {
     isSunday,
     lateMinutes,
+    countedLateMinutes,
     earlyLeaveMinutes,
-    shortfallMinutes,
-    countedShortfallMinutes,
+    countedEarlyLeaveMinutes,
     overtimeMinutes,
-    workedMinutes,
+    countedOvertimeMinutes,
   };
 }
+
+/** "Late 14 min, counted 0" */
+export const minutesText = (label: string, raw: number, counted: number) => `${label} ${raw} min, counted ${counted}`;
 
 /** Running balance for one employee: sum(given) - sum(repaid). */
 export function advanceBalance(transactions: Pick<AdvanceTransaction, "type" | "amount">[]): number {
@@ -347,10 +350,14 @@ export interface MonthlyAttendanceStats {
   absent: number;
   leave: number;
   halfDay: number;
-  /** Summed per day via computeDayFlags — grace and tolerance apply daily, not once a month. */
+  /** All minutes are summed per day via computeDayFlags: the rules apply daily, not once a month. */
   lateMinutes: number;
-  /** Weekday overtime minutes plus Sunday-overtime minutes (modes hourly_ot/beyond_threshold only). */
+  countedLateMinutes: number;
+  earlyLeaveMinutes: number;
+  countedEarlyLeaveMinutes: number;
+  /** Weekday overtime minutes plus Sunday overtime minutes (modes hourly_ot/beyond_threshold only). */
   overtimeMinutes: number;
+  countedOvertimeMinutes: number;
   shortTimeAmount: number;
   /** Weekday overtime amount plus Sunday-overtime amount (all three sunday_mode variants). */
   overtimeAmount: number;
@@ -362,7 +369,11 @@ const blankStats = (): MonthlyAttendanceStats => ({
   leave: 0,
   halfDay: 0,
   lateMinutes: 0,
+  countedLateMinutes: 0,
+  earlyLeaveMinutes: 0,
+  countedEarlyLeaveMinutes: 0,
   overtimeMinutes: 0,
+  countedOvertimeMinutes: 0,
   shortTimeAmount: 0,
   overtimeAmount: 0,
 });
@@ -408,9 +419,13 @@ export function computeMonthlyAttendanceStats(
     if (isSundayIso(r.date)) continue;
     const flags = computeDayFlags(employee, policy, r.date, r);
     stats.lateMinutes += flags.lateMinutes;
-    stats.shortTimeAmount += (flags.countedShortfallMinutes / 60) * hourlyRate;
+    stats.countedLateMinutes += flags.countedLateMinutes;
+    stats.earlyLeaveMinutes += flags.earlyLeaveMinutes;
+    stats.countedEarlyLeaveMinutes += flags.countedEarlyLeaveMinutes;
+    stats.shortTimeAmount += ((flags.countedLateMinutes + flags.countedEarlyLeaveMinutes) / 60) * hourlyRate;
     stats.overtimeMinutes += flags.overtimeMinutes;
-    stats.overtimeAmount += (flags.overtimeMinutes / 60) * hourlyRate * multiplier;
+    stats.countedOvertimeMinutes += flags.countedOvertimeMinutes;
+    stats.overtimeAmount += (flags.countedOvertimeMinutes / 60) * hourlyRate * multiplier;
   }
 
   if (employee.sunday_overtime) {
@@ -424,12 +439,14 @@ export function computeMonthlyAttendanceStats(
 
       if (policy.sunday_mode === "hourly_ot") {
         stats.overtimeMinutes += workedMinutes;
+        stats.countedOvertimeMinutes += workedMinutes;
         stats.overtimeAmount += (workedMinutes / 60) * hourlyRate * multiplier;
       } else if (policy.sunday_mode === "extra_day") {
         stats.overtimeAmount += getPolicyDailyRate(employee, policy);
       } else {
         const excess = Math.max(0, workedMinutes - otThresholdMin);
         stats.overtimeMinutes += excess;
+        stats.countedOvertimeMinutes += excess;
         stats.overtimeAmount += (excess / 60) * hourlyRate * multiplier;
       }
     }
@@ -575,7 +592,9 @@ export interface MonthlySummaryRow {
   leave: number;
   halfDay: number;
   lateMinutes: number;
+  countedLateMinutes: number;
   overtimeMinutes: number;
+  countedOvertimeMinutes: number;
   shortTimeAmount: number;
   overtimeAmount: number;
 }
@@ -586,7 +605,9 @@ export interface MonthlySummaryTotals {
   leave: number;
   halfDay: number;
   lateMinutes: number;
+  countedLateMinutes: number;
   overtimeMinutes: number;
+  countedOvertimeMinutes: number;
   shortTimeAmount: number;
   overtimeAmount: number;
 }
@@ -598,7 +619,9 @@ export function sumMonthlySummaryRows(rows: MonthlySummaryRow[]): MonthlySummary
     leave: 0,
     halfDay: 0,
     lateMinutes: 0,
+    countedLateMinutes: 0,
     overtimeMinutes: 0,
+    countedOvertimeMinutes: 0,
     shortTimeAmount: 0,
     overtimeAmount: 0,
   };
@@ -608,7 +631,9 @@ export function sumMonthlySummaryRows(rows: MonthlySummaryRow[]): MonthlySummary
     t.leave += r.leave;
     t.halfDay += r.halfDay;
     t.lateMinutes += r.lateMinutes;
+    t.countedLateMinutes += r.countedLateMinutes;
     t.overtimeMinutes += r.overtimeMinutes;
+    t.countedOvertimeMinutes += r.countedOvertimeMinutes;
     t.shortTimeAmount += r.shortTimeAmount;
     t.overtimeAmount += r.overtimeAmount;
   }

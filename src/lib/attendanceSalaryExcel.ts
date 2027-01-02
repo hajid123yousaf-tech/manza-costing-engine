@@ -284,7 +284,9 @@ const SUMMARY_HEADERS = [
   "Leave",
   "Half day",
   "Late (min)",
+  "Late counted",
   "OT (min)",
+  "OT counted",
   "Short time",
   "Overtime",
 ];
@@ -302,9 +304,11 @@ function writeSummaryRow(
   put(r, 4, row.leave, ST.value, "n");
   put(r, 5, row.halfDay, ST.value, "n");
   put(r, 6, row.lateMinutes, ST.value, "n");
-  put(r, 7, row.overtimeMinutes, ST.value, "n");
-  put(r, 8, round(row.shortTimeAmount), ST.value, "n");
-  put(r, 9, round(row.overtimeAmount), ST.value, "n");
+  put(r, 7, row.countedLateMinutes, ST.value, "n");
+  put(r, 8, row.overtimeMinutes, ST.value, "n");
+  put(r, 9, row.countedOvertimeMinutes, ST.value, "n");
+  put(r, 10, round(row.shortTimeAmount), ST.value, "n");
+  put(r, 11, round(row.overtimeAmount), ST.value, "n");
 }
 
 function writeSummaryTotalsRow(
@@ -321,9 +325,11 @@ function writeSummaryTotalsRow(
   put(r, 4, t.leave, ST.valueBold, "n");
   put(r, 5, t.halfDay, ST.valueBold, "n");
   put(r, 6, t.lateMinutes, ST.valueBold, "n");
-  put(r, 7, t.overtimeMinutes, ST.valueBold, "n");
-  put(r, 8, round(t.shortTimeAmount), ST.valueBold, "n");
-  put(r, 9, round(t.overtimeAmount), ST.valueBold, "n");
+  put(r, 7, t.countedLateMinutes, ST.valueBold, "n");
+  put(r, 8, t.overtimeMinutes, ST.valueBold, "n");
+  put(r, 9, t.countedOvertimeMinutes, ST.valueBold, "n");
+  put(r, 10, round(t.shortTimeAmount), ST.valueBold, "n");
+  put(r, 11, round(t.overtimeAmount), ST.valueBold, "n");
 }
 
 export function downloadMonthlySummaryExcel(
@@ -361,7 +367,9 @@ export function downloadMonthlySummaryExcel(
     { wch: 8 },
     { wch: 8 },
     { wch: 9 },
+    { wch: 12 },
     { wch: 8 },
+    { wch: 12 },
     { wch: 10 },
     { wch: 10 },
   ]);
