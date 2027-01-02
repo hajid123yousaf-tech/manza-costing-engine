@@ -1,4 +1,4 @@
-import { Banknote, BookOpen, CalendarCheck, ClipboardList, FileText, FlaskConical, House, LayoutDashboard, Package, UserCog, type LucideIcon } from "lucide-react";
+import { Banknote, BookOpen, CalendarCheck, ClipboardList, FileText, FlaskConical, House, LayoutDashboard, Package, Ship, UserCog, type LucideIcon } from "lucide-react";
 import { HOME_PATH, INVENTORY_MODULES, moduleFor, type Level, type ModuleKey } from "@/lib/auth";
 
 export interface NavItem {
@@ -21,6 +21,7 @@ export const NAV: NavItem[] = [
   { module: "quotation", href: "/quotation", label: "Quotation", shortLabel: "Quotation", icon: FileText, match: (p) => moduleFor(p) === "quotation" },
   { module: "orders", href: "/orders", label: "Orders", shortLabel: "Orders", icon: ClipboardList, match: (p) => moduleFor(p) === "orders" },
   { module: "inventory", href: "/inventory", label: "Inventory", shortLabel: "Inventory", icon: Package, match: (p) => p === "/inventory" || p.startsWith("/inventory/") },
+  { module: "trade", href: "/trade", label: "Import / Export", shortLabel: "Import / Export", icon: Ship, match: (p) => moduleFor(p) === "trade" },
   { module: null, href: "/users", label: "Users", shortLabel: "Users", icon: UserCog, match: (p) => p === "/users" || p.startsWith("/users/") },
 ];
 

@@ -1,0 +1,337 @@
+import { cached, clearCache, rowsOf } from "./dataCache";
+import { num, round2 } from "./ledgers";
+import { fetchAllPages } from "./ledgersData";
+import { supabase } from "./supabase";
+
+/** Imports and exports (tables: trade_parties, trade_shipments, trade_shipment_lines, trade_payments). */
+
+export type TradeDirection = "export" | "import";
+export type TradeStatus = "posted" | "void";
+
+export const DIRECTIONS: Record<TradeDirection, { label: string; list: string; href: string; partyLabel: string }> = {
+  export: { label: "Export", list: "Exports", href: "/trade/exports", partyLabel: "Customer" },
+  import: { label: "Import", list: "Imports", href: "/trade/imports", partyLabel: "Supplier" },
+};
+
+export const STAGES: Record<TradeDirection, readonly string[]> = {
+  export: ["draft", "booked", "shipped", "delivered", "closed"],
+  import: ["ordered", "shipped", "arrived", "cleared", "received", "closed"],
+};
+
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+export const stageLabel = (stage: string) => (stage === "shipped" ? "In transit" : capital(stage));
+
+export const INCOTERMS = ["EXW", "FCA", "FOB", "CFR", "CIF", "CIP", "DAP", "DDP"] as const;
+export const CURRENCIES = ["USD", "EUR", "GBP", "AED", "CNY", "PKR"] as const;
+
+export type TransportMode = "sea" | "air" | "road" | "courier";
+export const TRANSPORT_MODES: readonly TransportMode[] = ["sea", "air", "road", "courier"];
+export const modeText = (mode: string) => capital(mode);
+
+export type PartyType = "customer" | "supplier" | "both";
+export const PARTY_TYPES: readonly { value: PartyType; label: string }[] = [
+  { value: "customer", label: "Customer" },
+  { value: "supplier", label: "Supplier" },
+  { value: "both", label: "Customer and supplier" },
+];
+export const partyTypeLabel = (t: PartyType) => PARTY_TYPES.find((x) => x.value === t)?.label ?? t;
+
+/* ---------- Payment terms ---------- */
+
+export type DueBasis = "invoice_date" | "shipment_date" | "bl_date" | "arrival_date" | "none";
+export const DUE_BASES: readonly { value: DueBasis; label: string }[] = [
+  { value: "invoice_date", label: "Invoice date" },
+  { value: "shipment_date", label: "Shipment date" },
+  { value: "bl_date", label: "BL date" },
+  { value: "arrival_date", label: "Arrival date" },
+  { value: "none", label: "None (type the due date)" },
+];
+
+export const PAYMENT_TERMS: readonly { label: string; basis: DueBasis; days: number }[] = [
+  { label: "Advance", basis: "invoice_date", days: 0 },
+  { label: "LC at sight", basis: "bl_date", days: 0 },
+  ...[30, 45, 60, 90].map((days) => ({ label: `${days} days from invoice date`, basis: "invoice_date" as const, days })),
+  ...[30, 60, 90].map((days) => ({ label: `${days} days from BL date`, basis: "bl_date" as const, days })),
+  { label: "On arrival", basis: "arrival_date", days: 0 },
+];
+
+/* ---------- Dates ---------- */
+
+/** Today in Pakistan, whatever the time zone of the computer. */
+export const karachiToday = () =>
+  new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Karachi", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+
+/** A full date from the year 2000 or later. */
+export const isDate = (iso: string) => iso.length === 10 && iso >= "2000-01-01";
+
+const DAY_MS = 86_400_000;
+const utc = (iso: string) => Date.parse(`${iso.slice(0, 10)}T00:00:00Z`);
+
+export const daysBetween = (from: string, to: string) => Math.round((utc(to) - utc(from)) / DAY_MS);
+export const addDays = (iso: string, days: number) => new Date(utc(iso) + days * DAY_MS).toISOString().slice(0, 10);
+
+interface DueDateFields {
+  due_basis: DueBasis;
+  payment_days: number;
+  invoice_date: string | null;
+  shipment_date: string | null;
+  bl_date: string | null;
+  delivery_date: string | null;
+  due_date: string | null;
+}
+
+/** The due date the database will set. */
+export function dueDateOf(s: DueDateFields): string | null {
+  if (s.due_basis === "none") return s.due_date || null;
+  const base = { invoice_date: s.invoice_date, shipment_date: s.shipment_date, bl_date: s.bl_date, arrival_date: s.delivery_date }[s.due_basis];
+  // A year of five digits can be typed in a date field. It has no due date, and the form refuses it.
+  return base && isDate(base) ? addDays(base, s.payment_days) : null;
+}
+
+/* ---------- Records ---------- */
+
+export interface TradeParty {
+  id: string;
+  name: string;
+  party_type: PartyType;
+  country: string | null;
+  city: string | null;
+  address: string | null;
+  contact_person: string | null;
+  phone: string | null;
+  email: string | null;
+  tax_id: string | null;
+  default_currency: string;
+  default_terms: string | null;
+  notes: string | null;
+  is_active: boolean;
+}
+
+/** What the lists and the overview read. */
+export interface ShipmentRow {
+  id: string;
+  shipment_no: string;
+  direction: TradeDirection;
+  party_id: string | null;
+  party_name: string | null;
+  stage: string;
+  shipment_date: string | null;
+  eta_date: string | null;
+  invoice_no: string | null;
+  gd_no: string | null;
+  bl_no: string | null;
+  container_no: string | null;
+  po_no: string | null;
+  currency: string;
+  invoice_amount: number;
+  amount_paid: number;
+  due_date: string | null;
+  status: TradeStatus;
+  created_by_email: string | null;
+  created_at: string;
+}
+
+export interface Shipment extends ShipmentRow {
+  order_id: string | null;
+  delivery_date: string | null;
+  incoterm: string | null;
+  country: string | null;
+  port_of_loading: string | null;
+  port_of_discharge: string | null;
+  transport_mode: TransportMode;
+  vessel: string | null;
+  bl_date: string | null;
+  seal_no: string | null;
+  marks: string | null;
+  gd_date: string | null;
+  lc_no: string | null;
+  invoice_date: string | null;
+  exchange_rate: number;
+  freight: number;
+  insurance: number;
+  customs_duty: number;
+  clearing_charges: number;
+  other_charges: number;
+  total_cartons: number;
+  total_net_weight: number;
+  total_gross_weight: number;
+  total_cbm: number;
+  payment_terms: string | null;
+  due_basis: DueBasis;
+  payment_days: number;
+  bank_details: string | null;
+  remarks: string | null;
+  void_reason: string | null;
+  voided_by_email: string | null;
+  voided_at: string | null;
+  trade_parties: Pick<TradeParty, "name" | "address" | "city" | "country" | "tax_id"> | null;
+  /** Null without access to Orders. */
+  orders: { order_no: string } | null;
+}
+
+export interface ShipmentLine {
+  id: string;
+  line_no: number;
+  description: string;
+  hs_code: string | null;
+  quantity: number;
+  unit: string;
+  unit_price: number;
+  amount: number;
+  cartons: number;
+  net_weight: number;
+  gross_weight: number;
+  cbm: number;
+  pack_detail: string | null;
+}
+
+export interface TradePayment {
+  id: string;
+  payment_date: string;
+  amount: number;
+  reference: string | null;
+  note: string | null;
+  status: TradeStatus;
+  void_reason: string | null;
+  created_by_email: string | null;
+  voided_by_email: string | null;
+  voided_at: string | null;
+}
+
+/* ---------- Calculations ---------- */
+
+export type PaymentState = "unpaid" | "partial" | "paid" | "overdue";
+
+export interface PaymentInfo {
+  balance: number;
+  /** Null for a void shipment: it never counts. */
+  state: PaymentState | null;
+  /** Days until the due date, negative once it has passed. Null without a due date. */
+  daysLeft: number | null;
+}
+
+/** The one place where the balance and the payment status are worked out. */
+export function paymentInfo(
+  s: Pick<ShipmentRow, "invoice_amount" | "amount_paid" | "due_date" | "status">,
+  today: string = karachiToday(),
+): PaymentInfo {
+  const balance = round2(num(s.invoice_amount) - num(s.amount_paid));
+  const daysLeft = s.due_date ? daysBetween(today, s.due_date) : null;
+  if (s.status === "void") return { balance, state: null, daysLeft };
+  if (balance <= 0) return { balance, state: "paid", daysLeft };
+  if (daysLeft !== null && daysLeft < 0) return { balance, state: "overdue", daysLeft };
+  return { balance, state: num(s.amount_paid) > 0 ? "partial" : "unpaid", daysLeft };
+}
+
+export const daysText = (n: number) => `${n} ${n === 1 ? "day" : "days"}`;
+
+export const COSTS = [
+  { key: "freight", label: "Freight" },
+  { key: "insurance", label: "Insurance" },
+  { key: "customs_duty", label: "Customs duty" },
+  { key: "clearing_charges", label: "Clearing charges" },
+  { key: "other_charges", label: "Other charges" },
+] as const;
+export type CostKey = (typeof COSTS)[number]["key"];
+
+/** What an import cost in PKR once it is here. */
+export function landedCost(s: Record<CostKey | "invoice_amount" | "exchange_rate", number | string>) {
+  const goods = round2(num(s.invoice_amount) * num(s.exchange_rate));
+  const costs = round2(COSTS.reduce((sum, c) => sum + num(s[c.key]), 0));
+  return { goods, costs, total: round2(goods + costs) };
+}
+
+export type LineNumbers = Record<"quantity" | "unit_price" | "cartons" | "net_weight" | "gross_weight" | "cbm", number | string>;
+
+export const lineAmount = (l: Pick<LineNumbers, "quantity" | "unit_price">) => round2(num(l.quantity) * num(l.unit_price));
+
+export function lineTotals(lines: LineNumbers[]) {
+  const sum = (key: keyof LineNumbers) => Math.round(lines.reduce((s, l) => s + num(l[key]), 0) * 10_000) / 10_000;
+  return {
+    quantity: sum("quantity"),
+    amount: round2(lines.reduce((s, l) => s + lineAmount(l), 0)),
+    cartons: sum("cartons"),
+    net_weight: sum("net_weight"),
+    gross_weight: sum("gross_weight"),
+    cbm: sum("cbm"),
+  };
+}
+
+/** The unit of every line, or null when they differ: such quantities cannot be added together. */
+export function commonUnit(lines: { unit: string }[]): string | null {
+  const units = new Set(lines.map((l) => l.unit.trim().toLowerCase()));
+  return units.size === 1 ? lines[0].unit : null;
+}
+
+/** Sums by currency, in the order of CURRENCIES. */
+export function byCurrency<T extends { currency: string }>(rows: T[], amount: (row: T) => number): { currency: string; amount: number }[] {
+  const sums = new Map<string, number>();
+  for (const r of rows) sums.set(r.currency, (sums.get(r.currency) ?? 0) + amount(r));
+  const place = (c: string) => {
+    const i = (CURRENCIES as readonly string[]).indexOf(c);
+    return i < 0 ? CURRENCIES.length : i;
+  };
+  return [...sums].map(([currency, n]) => ({ currency, amount: round2(n) })).sort((a, b) => place(a.currency) - place(b.currency));
+}
+
+/* ---------- Loading ---------- */
+
+/* Cached for 60 seconds: call these after every write. */
+export const clearShipments = () => clearCache("trade_shipments");
+export const clearParties = () => clearCache("trade_parties");
+
+export const PARTY_COLUMNS =
+  "id, name, party_type, country, city, address, contact_person, phone, email, tax_id, default_currency, default_terms, notes, is_active";
+
+/** Every party by name, inactive ones too. */
+export const loadParties = () =>
+  cached("trade_parties:all", () =>
+    fetchAllPages<TradeParty>("trade_parties", PARTY_COLUMNS, ["name", "id"]),
+  );
+
+const ROW_COLUMNS =
+  "id, shipment_no, direction, party_id, party_name, stage, shipment_date, eta_date, invoice_no, gd_no, bl_no, container_no, po_no, " +
+  "currency, invoice_amount, amount_paid, due_date, status, created_by_email, created_at";
+
+/** Every shipment, void ones too, newest first. */
+export const loadShipments = () =>
+  cached("trade_shipments:all", async () =>
+    (await fetchAllPages<ShipmentRow>("trade_shipments", ROW_COLUMNS, ["created_at", "id"]))
+      .map((s) => ({ ...s, invoice_amount: num(s.invoice_amount), amount_paid: num(s.amount_paid) }))
+      .reverse(),
+  );
+
+const SHIPMENT_COLUMNS =
+  `${ROW_COLUMNS}, order_id, delivery_date, incoterm, country, port_of_loading, port_of_discharge, transport_mode, vessel, bl_date, ` +
+  "seal_no, marks, gd_date, lc_no, invoice_date, exchange_rate, freight, insurance, customs_duty, clearing_charges, other_charges, " +
+  "total_cartons, total_net_weight, total_gross_weight, total_cbm, payment_terms, due_basis, payment_days, bank_details, remarks, " +
+  "void_reason, voided_by_email, voided_at, trade_parties(name, address, city, country, tax_id), orders(order_no)";
+
+export interface LoadedShipment {
+  shipment: Shipment;
+  lines: ShipmentLine[];
+  /** Newest first, void ones too. */
+  payments: TradePayment[];
+}
+
+/** Null when there is no such shipment. */
+export async function loadShipment(id: string): Promise<LoadedShipment | null> {
+  const [shipments, lines, payments] = await Promise.all([
+    rowsOf<Shipment>(supabase.from("trade_shipments").select(SHIPMENT_COLUMNS).eq("id", id)),
+    fetchAllPages<ShipmentLine>(
+      "trade_shipment_lines",
+      "id, line_no, description, hs_code, quantity, unit, unit_price, amount, cartons, net_weight, gross_weight, cbm, pack_detail",
+      ["line_no", "id"],
+      (q) => q.eq("shipment_id", id),
+    ),
+    fetchAllPages<TradePayment>(
+      "trade_payments",
+      "id, payment_date, amount, reference, note, status, void_reason, created_by_email, voided_by_email, voided_at",
+      ["payment_date", "created_at", "id"],
+      (q) => q.eq("shipment_id", id),
+    ),
+  ]);
+  return shipments[0] ? { shipment: shipments[0], lines, payments: payments.reverse() } : null;
+}
+
+export const errorText = (e: unknown, fallback: string) => ((e instanceof Error && e.message) || fallback).replace(/\.?$/, ".");

@@ -19,6 +19,7 @@ export const MODULES = [
   { key: "inventory", label: "Inventory stock", href: "/inventory" },
   { key: "inventory_gatepass", label: "Gatepass", href: "/inventory/gate-in" },
   { key: "inventory_utilization", label: "Utilization", href: "/inventory/utilization" },
+  { key: "trade", label: "Import and Export", href: "/trade" },
 ] as const;
 
 export type ModuleKey = (typeof MODULES)[number]["key"];
@@ -29,7 +30,7 @@ export type Permissions = Partial<Record<ModuleKey, Level>>;
 const RANK: Record<Level, number> = { view: 1, add: 2, edit: 3 };
 
 /** The only modules where "add" is a valid level. */
-export const ADD_MODULES: readonly ModuleKey[] = ["ledgers", "inventory", "inventory_gatepass", "inventory_utilization"];
+export const ADD_MODULES: readonly ModuleKey[] = ["ledgers", "inventory", "inventory_gatepass", "inventory_utilization", "trade"];
 
 const DOCUMENT_MODULES: readonly ModuleKey[] = ["inventory_gatepass", "inventory_utilization"];
 /** Access to any of these shows Inventory in the menu. */
@@ -76,6 +77,7 @@ const ADD_PAGES = [
   /^\/inventory$/,
   /^\/inventory\/entries(\/new)?$/,
   /^\/inventory\/(gate-in|gate-out|utilization|documents)(\/|$)/,
+  /^\/trade(\/|$)/,
 ];
 
 /** Keeps only known modules and levels from the jsonb column. */
