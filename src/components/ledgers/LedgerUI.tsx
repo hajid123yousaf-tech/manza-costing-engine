@@ -2,10 +2,12 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { Download, Pencil, Printer } from "lucide-react";
 import { moduleFor, useAuth } from "@/lib/auth";
 import { Button, Card, cn } from "@/components/ui";
+import { usePagedRows } from "@/components/usePagedRows";
 import {
   fmtAmt,
   periodFor,
@@ -65,6 +67,20 @@ const PRESETS: { value: PeriodPreset; label: string }[] = [
   { value: "this_fy", label: "This financial year" },
   { value: "custom", label: "Custom range" },
 ];
+
+/**
+ * The chosen dates of a page. The range is worked out only when the option or the
+ * custom dates change, so it is safe to use as a dependency.
+ */
+export function usePeriod(initial: PeriodPreset): [Period, (p: Period) => void] {
+  const [{ preset, from, to }, setChoice] = useState<Period>({ preset: initial, from: null, to: null });
+  const period = useMemo(() => periodFor(preset, { from: from ?? "", to: to ?? "" }), [preset, from, to]);
+  const setPeriod = useCallback(
+    (p: Period) => setChoice(p.preset === "custom" ? p : { preset: p.preset, from: null, to: null }),
+    [],
+  );
+  return [period, setPeriod];
+}
 
 export function PeriodFilter({
   period,
@@ -162,20 +178,31 @@ export function ExportButtons({
 }
 
 /**
- * Pages with more than one printable report render only the requested one.
- * `print(mode)` swaps the print view, then opens the browser print dialog
- * after React has committed it.
+ * Printable reports can have thousands of rows, so they exist only while printing.
+ * `print(mode)` renders the report, opens the browser print dialog once it is on the
+ * page, and the report is removed again when printing ends. `mode` is null the rest of
+ * the time. Printing from the browser itself (Ctrl+P) prints the `main` report.
  */
-export function usePrintMode<T extends string>(initial: T) {
-  const [req, setReq] = useState<{ mode: T; n: number }>({ mode: initial, n: 0 });
+export function usePrintMode<T extends string>(main: T) {
+  const [req, setReq] = useState<{ mode: T; openDialog: boolean } | null>(null);
   useEffect(() => {
-    if (req.n === 0) return;
+    const before = () => flushSync(() => setReq((r) => r ?? { mode: main, openDialog: false }));
+    const after = () => setReq(null);
+    window.addEventListener("beforeprint", before);
+    window.addEventListener("afterprint", after);
+    return () => {
+      window.removeEventListener("beforeprint", before);
+      window.removeEventListener("afterprint", after);
+    };
+  }, [main]);
+  useEffect(() => {
+    if (!req?.openDialog) return;
     const id = window.setTimeout(() => window.print(), 60);
     return () => window.clearTimeout(id);
   }, [req]);
   return {
-    mode: req.mode,
-    print: (mode: T) => setReq((r) => ({ mode, n: r.n + 1 })),
+    mode: req?.mode ?? null,
+    print: (mode: T = main) => setReq({ mode, openDialog: true }),
   };
 }
 
@@ -212,6 +239,17 @@ export function ReportTableView({
   className?: string;
 }) {
   const entryRows = table.rows.filter((r) => r.kind !== "total").length;
+  /** The total rows at the top (opening) and bottom (closing) stay outside the pages. */
+  const { top, middle, bottom } = useMemo(() => {
+    const all = table.rows;
+    let start = 0;
+    let end = all.length;
+    while (start < end && all[start].kind === "total") start += 1;
+    while (end > start && all[end - 1].kind === "total") end -= 1;
+    return { top: all.slice(0, start), middle: all.slice(start, end), bottom: all.slice(end) };
+  }, [table.rows]);
+  const paged = usePagedRows(middle, table.rows);
+  const shown = [...(paged.page === 0 ? top : []), ...paged.rows, ...bottom];
   const { can } = useAuth();
   /** An entry's source may sit in another module (salary, advances), so check that one. */
   const canEditHref = (href: string) => {
@@ -222,8 +260,8 @@ export function ReportTableView({
   const back = useHere();
   const withBack = (href: string) =>
     back && !href.includes("back=") ? `${href}${href.includes("?") ? "&" : "?"}back=${encodeURIComponent(back)}` : href;
-  return (
-    <Card className={cn("overflow-hidden", className)}>
+  const card = (
+    <Card className={cn("overflow-hidden", !paged.pager && className)}>
       {table.title ? (
         <div className="border-b border-hairline px-4 py-3 text-[0.95rem] font-semibold text-ink">{table.title}</div>
       ) : null}
@@ -243,7 +281,7 @@ export function ReportTableView({
             </tr>
           </thead>
           <tbody>
-            {table.rows.map((row, ri) => (
+            {shown.map((row, ri) => (
               <tr
                 key={ri}
                 className={cn(
@@ -301,6 +339,14 @@ export function ReportTableView({
         </table>
       </div>
     </Card>
+  );
+  return paged.pager ? (
+    <div className={className}>
+      {card}
+      {paged.pager}
+    </div>
+  ) : (
+    card
   );
 }
 

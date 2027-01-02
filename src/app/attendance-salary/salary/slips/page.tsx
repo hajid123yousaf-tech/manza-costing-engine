@@ -2,9 +2,13 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Printer } from "lucide-react";
+import { fetchAllPages } from "@/lib/ledgersData";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/lib/auth";
 import {
+  ATTENDANCE_DAY_COLUMNS,
+  EMPLOYEE_COLUMNS,
+  SALARY_LINE_COLUMNS,
   computeMonthlyAttendanceStats,
   currentMonthInput,
   daysInMonth,
@@ -14,22 +18,24 @@ import {
   monthRange,
   recalcSalaryLine,
   round2,
+  type AttendanceDay,
   type EditableSalaryFields,
+  type EmployeeRow,
   type MonthlyAttendanceStats,
 } from "@/lib/attendanceSalary";
 import { formatMoney, formatNumber } from "@/lib/format";
-import type { AdvanceTransaction, AttendanceRecord, Employee, SalaryLine, SalaryPeriod } from "@/lib/types";
+import type { AdvanceTransaction, SalaryLine, SalaryPeriod } from "@/lib/types";
 import { Button, ButtonLink, Card, ErrorNote, PageHeader, Spinner } from "@/components/ui";
 
 interface Slip {
-  employee: Employee;
+  employee: EmployeeRow;
   line: SalaryLine & { gross_salary: number; net_salary: number; final_salary: number };
   stats: MonthlyAttendanceStats;
   balAdvance: number;
 }
 
 interface Loaded {
-  period: SalaryPeriod | null;
+  period: Pick<SalaryPeriod, "id" | "status"> | null;
   slips: Slip[];
 }
 
@@ -68,39 +74,53 @@ export default function SalarySlipsPage() {
     const periodDate = monthInputToPeriod(monthInput);
     void (async () => {
       const { start, end } = monthRange(periodDate);
-      const [empRes, periodRes, txnRes, recRes, policyRes] = await Promise.all([
-        supabase.from("employees").select("*"),
-        supabase.from("salary_periods").select("*").eq("period_month", periodDate).maybeSingle(),
-        supabase.from("advance_transactions").select("*").lte("date", end),
-        supabase.from("attendance_records").select("*").gte("date", start).lte("date", end),
+      const [empRes, periodRes, lineRes, paged, policyRes] = await Promise.all([
+        supabase.from("employees").select(EMPLOYEE_COLUMNS),
+        supabase.from("salary_periods").select("id, status").eq("period_month", periodDate).maybeSingle(),
+        // Found through their period, so nothing waits for the period's id.
+        supabase
+          .from("salary_lines")
+          .select(`${SALARY_LINE_COLUMNS}, salary_periods!inner(period_month)`)
+          .eq("salary_periods.period_month", periodDate),
+        Promise.all([
+          fetchAllPages<Pick<AdvanceTransaction, "employee_id" | "type" | "amount">>(
+            "advance_transactions",
+            "employee_id, type, amount",
+            ["id"],
+            (q) => q.lte("date", end),
+          ),
+          fetchAllPages<AttendanceDay>("attendance_records", ATTENDANCE_DAY_COLUMNS, ["date", "id"], (q) =>
+            q.gte("date", start).lte("date", end),
+          ),
+        ]).catch((e: unknown) => (e instanceof Error && e.message) || "Failed to load."),
         fetchCompanyPolicy(),
       ]);
-      const err = empRes.error || periodRes.error || txnRes.error || recRes.error;
-      if (err) {
-        setError(err.message);
+      const err = empRes.error || periodRes.error;
+      if (err || typeof paged === "string") {
+        setError(err ? err.message : String(paged));
         return;
       }
-      const period = (periodRes.data ?? null) as SalaryPeriod | null;
+      const [txns, attendance] = paged;
+      const period = (periodRes.data ?? null) as Loaded["period"];
       if (!period) {
         setData({ period: null, slips: [] });
         return;
       }
-      const { data: lineRows, error: lineErr } = await supabase.from("salary_lines").select("*").eq("period_id", period.id);
-      if (lineErr) {
-        setError(lineErr.message);
+      if (lineRes.error) {
+        setError(lineRes.error.message);
         return;
       }
 
-      const employees = new Map(((empRes.data ?? []) as Employee[]).map((e) => [e.id, e]));
+      const employees = new Map(((empRes.data ?? []) as EmployeeRow[]).map((e) => [e.id, e]));
       const advances = new Map<string, { given: number; repaid: number }>();
-      for (const t of (txnRes.data ?? []) as AdvanceTransaction[]) {
+      for (const t of txns) {
         const a = advances.get(t.employee_id) ?? { given: 0, repaid: 0 };
         if (t.type === "given") a.given += Number(t.amount);
         else a.repaid += Number(t.amount);
         advances.set(t.employee_id, a);
       }
-      const records = new Map<string, AttendanceRecord[]>();
-      for (const r of (recRes.data ?? []) as AttendanceRecord[]) {
+      const records = new Map<string, AttendanceDay[]>();
+      for (const r of attendance) {
         const list = records.get(r.employee_id) ?? [];
         list.push(r);
         records.set(r.employee_id, list);
@@ -108,7 +128,7 @@ export default function SalarySlipsPage() {
       const finalized = period.status === "finalized";
 
       const slips: Slip[] = [];
-      for (const raw of (lineRows ?? []) as SalaryLine[]) {
+      for (const raw of (lineRes.data ?? []) as unknown as SalaryLine[]) {
         const employee = employees.get(raw.employee_id);
         if (!employee) continue;
         // Same as the Salary page's toDraft + rows mapping.

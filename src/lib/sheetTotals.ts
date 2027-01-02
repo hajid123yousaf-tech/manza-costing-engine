@@ -1,11 +1,17 @@
-import { supabase } from "./supabase";
 import {
   computeSizeCost,
   rateForCurrency,
   sumRates,
   type FabricCategoryCost,
 } from "./costing";
-import type { CurrencyCode, FabricType } from "./types";
+import { loadExchangeRates } from "./dataCache";
+import { fetchAllPages } from "./ledgersData";
+import type { CostSheetFabricConsumption, CostSheetItem, CostSheetRawMaterial, CurrencyCode, FabricType, Size } from "./types";
+
+type ItemWithRates = Omit<CostSheetItem, "source_item_id"> & { cost_sheet_item_size_rates: { size_id: string; rate: number }[] };
+
+/** Most sheet ids to put in one request address. */
+const MAX_IDS = 100;
 
 export interface SheetTotal {
   /** Highest total across the sheet's sizes, in PKR. */
@@ -18,6 +24,10 @@ export interface SheetTotal {
   sizeCount: number;
 }
 
+/** One item's rate per size id. */
+export const sizeRateMap = (rates: { size_id: string; rate: number }[]): Record<string, number> =>
+  Object.fromEntries(rates.map((r) => [r.size_id, Number(r.rate)]));
+
 /**
  * Load every dependency for a set of cost sheets in bulk and return the
  * computed cost range per sheet. Used by the dashboard and the list view.
@@ -25,6 +35,10 @@ export interface SheetTotal {
 export async function loadSheetTotals(
   sheets: { id: string; display_currency: CurrencyCode }[],
 ): Promise<Record<string, SheetTotal>> {
+  if (sheets.length > MAX_IDS) {
+    const [head, rest] = await Promise.all([loadSheetTotals(sheets.slice(0, MAX_IDS)), loadSheetTotals(sheets.slice(MAX_IDS))]);
+    return { ...head, ...rest };
+  }
   const ids = sheets.map((s) => s.id);
   const out: Record<string, SheetTotal> = {};
   for (const s of sheets) {
@@ -38,55 +52,36 @@ export async function loadSheetTotals(
   }
   if (ids.length === 0) return out;
 
-  const [rmRes, consRes, itemRes, sizeRes, rateRes] = await Promise.all([
-    supabase
-      .from("cost_sheet_raw_materials")
-      .select("cost_sheet_id, rate, fabric_type")
-      .in("cost_sheet_id", ids),
-    supabase
-      .from("cost_sheet_fabric_consumption")
-      .select("cost_sheet_id, fabric_type, size_id, consumption")
-      .in("cost_sheet_id", ids),
-    supabase
-      .from("cost_sheet_items")
-      .select("id, cost_sheet_id, name, unit, rate, sort_order, varies_by_size")
-      .in("cost_sheet_id", ids),
-    supabase
-      .from("sizes")
-      .select("id, cost_sheet_id")
-      .eq("is_active", true)
-      .in("cost_sheet_id", ids),
-    supabase.from("exchange_rates").select("currency_code, rate_to_pkr"),
+  const [components, fabricConsumption, items, sizes, rates] = await Promise.all([
+    fetchAllPages<Pick<CostSheetRawMaterial, "cost_sheet_id" | "rate" | "fabric_type">>(
+      "cost_sheet_raw_materials",
+      "cost_sheet_id, rate, fabric_type",
+      ["id"],
+      (q) => q.in("cost_sheet_id", ids),
+    ),
+    fetchAllPages<Omit<CostSheetFabricConsumption, "id">>(
+      "cost_sheet_fabric_consumption",
+      "cost_sheet_id, fabric_type, size_id, consumption",
+      ["id"],
+      (q) => q.in("cost_sheet_id", ids),
+    ),
+    fetchAllPages<ItemWithRates>(
+      "cost_sheet_items",
+      "id, cost_sheet_id, name, unit, rate, sort_order, varies_by_size, cost_sheet_item_size_rates(size_id, rate)",
+      ["id"],
+      (q) => q.in("cost_sheet_id", ids),
+    ),
+    fetchAllPages<Pick<Size, "id" | "cost_sheet_id">>("sizes", "id, cost_sheet_id", ["id"], (q) =>
+      q.eq("is_active", true).in("cost_sheet_id", ids),
+    ),
+    loadExchangeRates(),
   ]);
 
-  const components = rmRes.data ?? [];
-  const fabricConsumption = consRes.data ?? [];
-  const items = itemRes.data ?? [];
   const activeSizeIdsBySheet = new Map<string, string[]>();
-  for (const s of sizeRes.data ?? []) {
+  for (const s of sizes) {
     const list = activeSizeIdsBySheet.get(s.cost_sheet_id as string) ?? [];
-    list.push(s.id as string);
+    list.push(s.id);
     activeSizeIdsBySheet.set(s.cost_sheet_id as string, list);
-  }
-  const rates = (rateRes.data ?? []) as {
-    currency_code: string;
-    rate_to_pkr: number;
-  }[];
-
-  const variesItemIds = items
-    .filter((i) => i.varies_by_size)
-    .map((i) => i.id as string);
-  const sizeRateRes = variesItemIds.length
-    ? await supabase
-        .from("cost_sheet_item_size_rates")
-        .select("cost_sheet_item_id, size_id, rate")
-        .in("cost_sheet_item_id", variesItemIds)
-    : { data: [] as { cost_sheet_item_id: string; size_id: string; rate: number }[] };
-  const sizeRatesByItem = new Map<string, Record<string, number>>();
-  for (const r of sizeRateRes.data ?? []) {
-    const map = sizeRatesByItem.get(r.cost_sheet_item_id as string) ?? {};
-    map[r.size_id as string] = Number(r.rate);
-    sizeRatesByItem.set(r.cost_sheet_item_id as string, map);
   }
 
   for (const sheet of sheets) {
@@ -99,7 +94,7 @@ export async function loadSheetTotals(
       const consumption: Record<string, number> = {};
       for (const c of fabricConsumption) {
         if (c.cost_sheet_id === sheet.id && c.fabric_type === type) {
-          consumption[c.size_id as string] = Number(c.consumption);
+          consumption[c.size_id] = Number(c.consumption);
         }
       }
       return { totalPerUnit, consumption };
@@ -111,13 +106,13 @@ export async function loadSheetTotals(
     const sheetItems = items
       .filter((i) => i.cost_sheet_id === sheet.id)
       .map((i) => ({
-        id: i.id as string,
-        name: i.name as string,
-        unit: i.unit as string,
+        id: i.id,
+        name: i.name,
+        unit: i.unit,
         rate: Number(i.rate),
         sort_order: Number(i.sort_order),
         variesBySize: Boolean(i.varies_by_size),
-        sizeRates: sizeRatesByItem.get(i.id as string) ?? {},
+        sizeRates: i.varies_by_size ? sizeRateMap(i.cost_sheet_item_size_rates) : {},
       }));
 
     const rateToPkr = rateForCurrency(rates, sheet.display_currency);

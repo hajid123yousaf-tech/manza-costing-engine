@@ -20,6 +20,9 @@ import {
   StatusBadge,
   cn,
 } from "@/components/ui";
+import { usePagedRows } from "@/components/usePagedRows";
+
+type SheetRow = Pick<CostSheet, "id" | "serial_number" | "title" | "customer_name" | "status" | "display_currency" | "updated_at">;
 
 type StatusFilter = "all" | SheetStatus;
 
@@ -33,7 +36,7 @@ export default function SheetsListPage() {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [sheets, setSheets] = useState<CostSheet[]>([]);
+  const [sheets, setSheets] = useState<SheetRow[]>([]);
   const [totals, setTotals] = useState<Record<string, SheetTotal>>({});
   const [status, setStatus] = useState<StatusFilter>("all");
   const [query, setQuery] = useState("");
@@ -56,7 +59,7 @@ export default function SheetsListPage() {
     void (async () => {
       const { data, error } = await supabase
         .from("cost_sheets")
-        .select("*")
+        .select("id, serial_number, title, customer_name, status, display_currency, updated_at")
         .order("serial_number", { ascending: false });
 
       if (cancelled) return;
@@ -65,9 +68,7 @@ export default function SheetsListPage() {
         setLoading(false);
         return;
       }
-      const list = (data ?? []) as CostSheet[];
-      setSheets(list);
-      setTotals(await loadSheetTotals(list));
+      setSheets((data ?? []) as SheetRow[]);
       setLoading(false);
     })();
     return () => {
@@ -86,6 +87,25 @@ export default function SheetsListPage() {
       );
     });
   }, [sheets, status, query]);
+  const paged = usePagedRows(filtered, `${status}|${query}`);
+
+  /** Costs are worked out only for the sheets on screen. */
+  const missing = useMemo(() => paged.rows.filter((s) => !totals[s.id]), [paged.rows, totals]);
+  useEffect(() => {
+    if (missing.length === 0) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const loaded = await loadSheetTotals(missing);
+        if (!cancelled) setTotals((t) => ({ ...t, ...loaded }));
+      } catch (e) {
+        if (!cancelled) setError(e instanceof Error ? e.message : "Could not load the total costs.");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [missing]);
 
   return (
     <div>
@@ -148,6 +168,7 @@ export default function SheetsListPage() {
           }
         />
       ) : (
+        <>
         <Card className="overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-[0.95rem]">
@@ -164,7 +185,7 @@ export default function SheetsListPage() {
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((s) => {
+                {paged.rows.map((s) => {
                   const t = totals[s.id];
                   return (
                     <tr
@@ -187,7 +208,7 @@ export default function SheetsListPage() {
                       <td className="px-5 py-3 text-right font-bold text-ink">
                         {t
                           ? formatMoney(t.maxTotalDisplay, s.display_currency)
-                          : formatMoney(0, s.display_currency)}
+                          : "…"}
                       </td>
                       <td className="px-5 py-3 text-right text-ink-soft">
                         {s.display_currency}
@@ -216,6 +237,8 @@ export default function SheetsListPage() {
             </table>
           </div>
         </Card>
+        {paged.pager}
+        </>
       )}
 
       <p className="mt-3 text-[0.8rem] text-ink-soft">

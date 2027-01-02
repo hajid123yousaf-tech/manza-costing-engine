@@ -2,8 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { EditOnly } from "@/lib/auth";
+import { loadActiveEmployees, rowsOf } from "@/lib/dataCache";
+import { fetchAllPages } from "@/lib/ledgersData";
 import { supabase } from "@/lib/supabase";
 import {
+  ATTENDANCE_DAY_COLUMNS,
   compactPrintFontSize,
   computeDayFlags,
   computeMonthlyAttendanceStats,
@@ -20,6 +23,8 @@ import {
   sumMonthlySummaryRows,
   todayIso,
   toTimeInputValue,
+  type AttendanceDay,
+  type EmployeeRow,
   type MonthlySummaryRow,
 } from "@/lib/attendanceSalary";
 import { downloadAttendanceExcel, downloadMonthlySummaryExcel } from "@/lib/attendanceSalaryExcel";
@@ -78,14 +83,14 @@ export default function AttendancePage() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [date, setDate] = useState(todayIso());
-  const [employees, setEmployees] = useState<Employee[]>([]);
+  const [employees, setEmployees] = useState<EmployeeRow[]>([]);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
 
   const [view, setView] = useState<"daily" | "summary">("daily");
   const [summaryMonth, setSummaryMonth] = useState(currentMonthInput());
   const [summaryLoading, setSummaryLoading] = useState(true);
   const [summaryRows, setSummaryRows] = useState<
-    { employee: Employee; row: MonthlySummaryRow }[]
+    { employee: EmployeeRow; row: MonthlySummaryRow }[]
   >([]);
   const [policy, setPolicy] = useState<CompanyPolicy>(DEFAULT_COMPANY_POLICY);
 
@@ -100,21 +105,18 @@ export default function AttendancePage() {
     setLoading(true);
     setError(null);
     setSuccess(null);
-    const [empRes, recRes] = await Promise.all([
-      supabase
-        .from("employees")
-        .select("*")
-        .eq("is_active", true)
-        .order("employee_code", { ascending: true }),
-      supabase.from("attendance_records").select("*").eq("date", forDate),
-    ]);
-    if (empRes.error || recRes.error) {
-      setError(empRes.error?.message || recRes.error?.message || "Failed to load.");
+    const loaded = await Promise.all([
+      loadActiveEmployees(),
+      rowsOf<Pick<AttendanceRecord, "employee_id" | "status" | "check_in" | "check_out" | "shift" | "notes">>(
+        supabase.from("attendance_records").select("employee_id, status, check_in, check_out, shift, notes").eq("date", forDate),
+      ),
+    ]).catch((e: unknown) => (e instanceof Error && e.message) || "Failed to load.");
+    if (typeof loaded === "string") {
+      setError(loaded);
       setLoading(false);
       return;
     }
-    const emps = (empRes.data ?? []) as Employee[];
-    const records = (recRes.data ?? []) as AttendanceRecord[];
+    const [emps, records] = loaded;
     const byEmployee = new Map(records.map((r) => [r.employee_id, r]));
 
     const nextDrafts: Record<string, Draft> = {};
@@ -147,22 +149,19 @@ export default function AttendancePage() {
     setError(null);
     const period = monthInputToPeriod(monthInput);
     const { start, end } = monthRange(period);
-    const [empRes, recRes] = await Promise.all([
-      supabase
-        .from("employees")
-        .select("*")
-        .eq("is_active", true)
-        .order("employee_code", { ascending: true }),
-      supabase.from("attendance_records").select("*").gte("date", start).lte("date", end),
-    ]);
-    if (empRes.error || recRes.error) {
-      setError(empRes.error?.message || recRes.error?.message || "Failed to load.");
+    const loaded = await Promise.all([
+      loadActiveEmployees(),
+      fetchAllPages<AttendanceDay>("attendance_records", ATTENDANCE_DAY_COLUMNS, ["date", "id"], (q) =>
+        q.gte("date", start).lte("date", end),
+      ),
+    ]).catch((e: unknown) => (e instanceof Error && e.message) || "Failed to load.");
+    if (typeof loaded === "string") {
+      setError(loaded);
       setSummaryLoading(false);
       return;
     }
-    const emps = (empRes.data ?? []) as Employee[];
-    const records = (recRes.data ?? []) as AttendanceRecord[];
-    const recordsByEmployee = new Map<string, AttendanceRecord[]>();
+    const [emps, records] = loaded;
+    const recordsByEmployee = new Map<string, AttendanceDay[]>();
     for (const r of records) {
       const list = recordsByEmployee.get(r.employee_id) ?? [];
       list.push(r);
@@ -602,7 +601,7 @@ function AttendanceDailyPrintSection({
   drafts,
 }: {
   title: string;
-  employees: Employee[];
+  employees: EmployeeRow[];
   drafts: Record<string, Draft>;
 }) {
   if (employees.length === 0) return null;
@@ -651,7 +650,7 @@ function AttendanceDailyPrintView({
   drafts,
 }: {
   date: string;
-  employees: Employee[];
+  employees: EmployeeRow[];
   drafts: Record<string, Draft>;
 }) {
   if (employees.length === 0) return null;

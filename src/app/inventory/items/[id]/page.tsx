@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import { Printer } from "lucide-react";
+import { clearCache } from "@/lib/dataCache";
 import { supabase } from "@/lib/supabase";
 import { EditOnly } from "@/lib/auth";
-import { dateLabel, fmtAmt, num, periodFor, periodLabel, voidedText, type Period, type ReportTable } from "@/lib/ledgers";
+import { dateLabel, fmtAmt, inPeriod, num, periodLabel, voidedText, type ReportTable } from "@/lib/ledgers";
 import { fetchAllPages } from "@/lib/ledgersData";
 import {
   ITEM_COLUMNS,
@@ -23,21 +24,18 @@ import {
   type InventoryStatus,
 } from "@/lib/inventory";
 import { DocumentRef, ItemForm, VoidForm } from "@/components/inventory/InventoryUI";
-import { PeriodFilter, PrintReport } from "@/components/ledgers/LedgerUI";
+import { PeriodFilter, PrintReport, usePeriod, usePrintMode } from "@/components/ledgers/LedgerUI";
 import { Button, ButtonLink, Card, ErrorNote, PageHeader, Pill, SectionHeading, Spinner, SuccessNote, cn } from "@/components/ui";
+import { usePagedRows } from "@/components/usePagedRows";
 
 type Item = InventoryItem & { notes: string | null };
 
-/** Every posted entry, for the stock figures and the balance before the chosen dates. */
-interface PostedEntry {
+interface LedgerRow {
+  id: string;
   entry_date: string;
   direction: Direction;
   quantity: number;
   rate: number | null;
-}
-
-interface LedgerRow extends PostedEntry {
-  id: string;
   reason: string | null;
   party: string | null;
   reference_no: string | null;
@@ -52,16 +50,20 @@ interface LedgerRow extends PostedEntry {
 
 interface Loaded {
   item: Item;
-  posted: PostedEntry[];
-  rows: LedgerRow[];
-  period: Period;
+  /** Every entry of the item, oldest first. The chosen dates are picked from these. */
+  entries: LedgerRow[];
 }
 
+const LEDGER_COLUMNS =
+  "id, entry_date, direction, reason, quantity, rate, party, reference_no, note, status, void_reason, created_by_email, voided_by_email, document_id, inventory_documents(doc_no, doc_type)";
+
+const NO_LINES: (LedgerRow & { balance: number })[] = [];
 const ORDER = ["entry_date", "created_at", "id"];
 
 export default function InventoryItemPage() {
   const { id } = useParams<{ id: string }>();
-  const [period, setPeriod] = useState<Period>(() => periodFor("all"));
+  const [period, setPeriod] = usePeriod("all");
+  const { mode: printing, print } = usePrintMode("report");
   const [data, setData] = useState<Loaded | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -70,27 +72,14 @@ export default function InventoryItemPage() {
   const [voidingId, setVoidingId] = useState<string | null>(null);
 
   const fetchData = useCallback(async (): Promise<Loaded | null> => {
-    const [itemRes, posted, rows] = await Promise.all([
+    const [itemRes, entries] = await Promise.all([
       supabase.from("inventory_items").select(`${ITEM_COLUMNS}, notes`).eq("id", id).maybeSingle(),
-      fetchAllPages<PostedEntry>("inventory_entries", "entry_date, direction, quantity, rate", ORDER, (q) =>
-        q.eq("item_id", id).eq("status", "posted"),
-      ),
-      fetchAllPages<LedgerRow>(
-        "inventory_entries",
-        "id, entry_date, direction, reason, quantity, rate, party, reference_no, note, status, void_reason, created_by_email, voided_by_email, document_id, inventory_documents(doc_no, doc_type)",
-        ORDER,
-        (q) => {
-          let f = q.eq("item_id", id);
-          if (period.from) f = f.gte("entry_date", period.from);
-          if (period.to) f = f.lte("entry_date", period.to);
-          return f;
-        },
-      ),
+      fetchAllPages<LedgerRow>("inventory_entries", LEDGER_COLUMNS, ORDER, (q) => q.eq("item_id", id)),
     ]);
     if (itemRes.error) throw new Error(itemRes.error.message);
     if (!itemRes.data) return null;
-    return { item: cleanItem(itemRes.data as unknown as Item), posted, rows, period };
-  }, [id, period]);
+    return { item: cleanItem(itemRes.data as unknown as Item), entries };
+  }, [id]);
 
   const [reloads, setReloads] = useState(0);
   useEffect(() => {
@@ -111,44 +100,67 @@ export default function InventoryItemPage() {
     };
   }, [fetchData, reloads]);
 
+  const stock = useMemo(() => {
+    if (!data) return null;
+    return { ...data.item, ...computeStock(data.item, data.entries.filter((e) => e.status === "posted")) };
+  }, [data]);
+
   const view = useMemo(() => {
     if (!data) return null;
-    const { item, posted, rows } = data;
-    const signed = (e: PostedEntry) => (e.direction === "in" ? num(e.quantity) : -num(e.quantity));
-    const from = data.period.from;
-    const opening = roundQty(item.opening_qty + (from ? posted.filter((e) => e.entry_date < from).reduce((s, e) => s + signed(e), 0) : 0));
+    const { item, entries } = data;
+    const from = period.from;
     const lines: (LedgerRow & { balance: number })[] = [];
+    let before = 0;
+    let opening = roundQty(item.opening_qty);
     let balance = opening;
-    for (const r of rows) {
+    let totalIn = 0;
+    let totalOut = 0;
+    // Entries are oldest first, so everything before the period is added up before its first line.
+    for (const r of entries) {
       // Void entries stay listed but never change the balance.
-      if (r.status === "posted") balance = roundQty(balance + signed(r));
+      const counts = r.status === "posted";
+      const qty = num(r.quantity);
+      const signed = r.direction === "in" ? qty : -qty;
+      if (from && r.entry_date < from) {
+        if (counts) before += signed;
+        opening = roundQty(item.opening_qty + before);
+        balance = opening;
+        continue;
+      }
+      if (!inPeriod(r.entry_date, period)) continue;
+      if (counts) {
+        balance = roundQty(balance + signed);
+        if (r.direction === "in") totalIn += qty;
+        else totalOut += qty;
+      }
       lines.push({ ...r, balance });
     }
-    const sum = (d: Direction) =>
-      roundQty(rows.filter((r) => r.status === "posted" && r.direction === d).reduce((s, r) => s + num(r.quantity), 0));
-    return { stock: { ...item, ...computeStock(item, posted) }, opening, lines, totalIn: sum("in"), totalOut: sum("out"), closing: balance };
-  }, [data]);
+    return { opening, lines, totalIn: roundQty(totalIn), totalOut: roundQty(totalOut), closing: balance };
+  }, [data, period]);
+  const paged = usePagedRows(view?.lines ?? NO_LINES, period);
 
   async function voidEntry(entryId: string, reason: string) {
     setError(null);
     setNotice(null);
-    const { error: err } = await supabase
+    const { data: saved, error: err } = await supabase
       .from("inventory_entries")
       .update({ status: "void", void_reason: reason })
       .eq("id", entryId)
       .is("document_id", null)
-      .select("id")
+      .select(LEDGER_COLUMNS)
       .single();
+    clearCache("inventory_entries");
     if (err) {
       setError(err.message);
       return;
     }
     setVoidingId(null);
     setNotice("Entry voided.");
-    setReloads((n) => n + 1);
+    const row = saved as unknown as LedgerRow;
+    setData((d) => (d ? { ...d, entries: d.entries.map((e) => (e.id === row.id ? row : e)) } : d));
   }
 
-  if (!data || !view) {
+  if (!data || !view || !stock) {
     return (
       <>
         {error ? <ErrorNote message={error} /> : null}
@@ -165,9 +177,10 @@ export default function InventoryItemPage() {
   }
 
   const { item } = data;
-  const s = view.stock;
-  const pLabel = periodLabel(data.period);
-  const printTable: ReportTable = {
+  const s = stock;
+  const pLabel = periodLabel(period);
+  /** Every line of the period. Called only while printing. */
+  const buildPrintTable = (): ReportTable => ({
     headers: ["Date", "Reason", "Party", "Reference", "Document", "In", "Out", "Rate", "Amount", "Balance"],
     numeric: [false, false, false, false, false, true, true, true, true, true],
     rows: [
@@ -189,7 +202,7 @@ export default function InventoryItemPage() {
       })),
       { cells: [null, "Total", null, null, null, qtyText(view.totalIn), qtyText(view.totalOut), null, null, qtyText(view.closing)], kind: "total" },
     ],
-  };
+  });
 
   return (
     <>
@@ -243,7 +256,7 @@ export default function InventoryItemPage() {
           title="Item ledger"
           description={`${pLabel} · Quantities in ${item.unit}, amounts in PKR`}
           action={
-            <Button onClick={() => window.print()}>
+            <Button onClick={() => print()}>
               <Printer size={16} /> Print
             </Button>
           }
@@ -268,15 +281,17 @@ export default function InventoryItemPage() {
                 </tr>
               </thead>
               <tbody>
-                <tr className="border-b border-hairline bg-canvas font-semibold text-ink">
-                  <td className="px-3 py-2" />
-                  <td className="px-3 py-2" colSpan={8}>
-                    Opening balance
-                  </td>
-                  <td className="px-3 py-2 text-right tabular-nums">{qtyText(view.opening)}</td>
-                  <td colSpan={2} />
-                </tr>
-                {view.lines.map((r) => {
+                {paged.page === 0 ? (
+                  <tr className="border-b border-hairline bg-canvas font-semibold text-ink">
+                    <td className="px-3 py-2" />
+                    <td className="px-3 py-2" colSpan={8}>
+                      Opening balance
+                    </td>
+                    <td className="px-3 py-2 text-right tabular-nums">{qtyText(view.opening)}</td>
+                    <td colSpan={2} />
+                  </tr>
+                ) : null}
+                {paged.rows.map((r) => {
                   const isVoid = r.status === "void";
                   const cell = cn("px-3 py-2 text-ink-soft", isVoid && "line-through opacity-60");
                   const number = cn(cell, "whitespace-nowrap text-right tabular-nums");
@@ -330,8 +345,10 @@ export default function InventoryItemPage() {
             </table>
           </div>
         </Card>
+        {paged.pager}
       </div>
 
+      {printing ? (
       <PrintReport
         title={`Item ledger — ${item.name}`}
         subtitles={[
@@ -341,9 +358,10 @@ export default function InventoryItemPage() {
           `Average rate ${fmtAmt(s.averageRate)}`,
           `Stock value PKR ${fmtAmt(s.value)}`,
         ]}
-        tables={[printTable]}
+        tables={[buildPrintTable()]}
         landscape
       />
+      ) : null}
     </>
   );
 }

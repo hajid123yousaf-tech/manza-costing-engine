@@ -3,32 +3,36 @@
 import { useMemo, useState } from "react";
 import { downloadReportExcel } from "@/lib/ledgersExcel";
 import { employeeEntries, employeeLabel, useEmployeeLedgerSource, type EmployeeEntry, type EmployeeEntryKind } from "@/lib/employeeLedger";
-import { buildLedger, fmtBal, inPeriod, periodFor, periodLabel, round2, type Period, type ReportTable } from "@/lib/ledgers";
+import { buildLedger, fmtBal, inPeriod, periodLabel, round2, type ReportTable } from "@/lib/ledgers";
 import { Card, ErrorNote, PageHeader, SectionHeading, Spinner } from "@/components/ui";
-import { ExportButtons, PeriodFilter, PrintReport, ReportTableView } from "@/components/ledgers/LedgerUI";
+import { ExportButtons, PeriodFilter, PrintReport, ReportTableView, usePeriod, usePrintMode } from "@/components/ledgers/LedgerUI";
 
 /** All employees at a glance; each name opens that employee's own ledger. */
 export default function EmployeeLedgersPage() {
   const { src, error } = useEmployeeLedgerSource();
-  const [period, setPeriod] = useState<Period>(periodFor("this_fy"));
+  const [period, setPeriod] = usePeriod("this_fy");
+  const { mode: printing, print } = usePrintMode("report");
   const [showInactive, setShowInactive] = useState(false);
 
+  const byEmp = useMemo(() => {
+    const map = new Map<string, EmployeeEntry[]>();
+    for (const e of src ? employeeEntries(src) : []) {
+      const list = map.get(e.employeeId) ?? [];
+      list.push(e);
+      map.set(e.employeeId, list);
+    }
+    return map;
+  }, [src]);
   const summary = useMemo<ReportTable | null>(() => {
     if (!src) return null;
-    const byEmp = new Map<string, EmployeeEntry[]>();
-    for (const e of employeeEntries(src)) {
-      const list = byEmp.get(e.employeeId) ?? [];
-      list.push(e);
-      byEmp.set(e.employeeId, list);
-    }
     const totals = { opening: 0, salary: 0, given: 0, repaid: 0, paid: 0, closing: 0 };
     const rows = src.employees
       .map((emp) => {
         const list = byEmp.get(emp.id) ?? [];
         const ledger = buildLedger(0, list, period);
-        const sum = (k: EmployeeEntryKind) =>
-          round2(list.filter((x) => x.kind === k && inPeriod(x.date, period)).reduce((s, x) => s + x.credit + x.debit, 0));
-        return { emp, ledger, salary: sum("salary"), given: sum("given"), repaid: sum("repaid"), paid: sum("payment"), hasAny: list.length > 0 };
+        const sum: Record<EmployeeEntryKind, number> = { salary: 0, given: 0, repaid: 0, payment: 0 };
+        for (const x of list) if (inPeriod(x.date, period)) sum[x.kind] = sum[x.kind] + x.credit + x.debit;
+        return { emp, ledger, salary: round2(sum.salary), given: round2(sum.given), repaid: round2(sum.repaid), paid: round2(sum.payment), hasAny: list.length > 0 };
       })
       .filter((r) => r.emp.is_active || (showInactive && r.hasAny) || Math.abs(r.ledger.closing) >= 0.005);
     for (const r of rows) {
@@ -63,7 +67,7 @@ export default function EmployeeLedgersPage() {
         },
       ],
     };
-  }, [src, period, showInactive]);
+  }, [src, byEmp, period, showInactive]);
 
   const pLabel = periodLabel(period);
 
@@ -93,7 +97,7 @@ export default function EmployeeLedgersPage() {
               description={`${pLabel} · Amounts in PKR · Salary payments come from expense vouchers that have an employee selected.`}
               action={
                 <ExportButtons
-                  onPrint={() => window.print()}
+                  onPrint={() => print()}
                   onExcel={() =>
                     downloadReportExcel(`Employee ledgers summary ${pLabel}`, [
                       { name: "Summary", subtitles: ["Employee ledgers — summary", `${pLabel} · Amounts in PKR`], tables: [summary] },
@@ -106,7 +110,7 @@ export default function EmployeeLedgersPage() {
           </>
         )}
       </div>
-      {summary ? <PrintReport title="Employee ledgers — summary" subtitles={[pLabel, "Amounts in PKR"]} tables={[summary]} /> : null}
+      {printing && summary ? <PrintReport title="Employee ledgers — summary" subtitles={[pLabel, "Amounts in PKR"]} tables={[summary]} /> : null}
     </>
   );
 }

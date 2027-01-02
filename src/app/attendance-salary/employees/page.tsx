@@ -2,14 +2,14 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { EditOnly } from "@/lib/auth";
+import { clearCache } from "@/lib/dataCache";
 import { supabase } from "@/lib/supabase";
-import { fetchCompanyPolicy, formatTime12, fromTimeInputValue, toTimeInputValue } from "@/lib/attendanceSalary";
+import { EMPLOYEE_COLUMNS, fetchCompanyPolicy, formatTime12, fromTimeInputValue, toTimeInputValue, type EmployeeRow } from "@/lib/attendanceSalary";
 import {
   DEFAULT_COMPANY_POLICY,
   PAY_TYPES,
   STAFF_CATEGORIES,
   type CompanyPolicy,
-  type Employee,
   type PayType,
   type StaffCategory,
 } from "@/lib/types";
@@ -62,8 +62,8 @@ function blankNewEmployee(): NewEmployee {
 export default function EmployeesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [employees, setEmployees] = useState<Employee[]>([]);
-  const [edits, setEdits] = useState<Record<string, Partial<Employee>>>({});
+  const [employees, setEmployees] = useState<EmployeeRow[]>([]);
+  const [edits, setEdits] = useState<Record<string, Partial<EmployeeRow>>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
   const [showInactive, setShowInactive] = useState(true);
   const [policy, setPolicy] = useState<CompanyPolicy>(DEFAULT_COMPANY_POLICY);
@@ -75,10 +75,10 @@ export default function EmployeesPage() {
   const load = useCallback(async () => {
     const { data, error } = await supabase
       .from("employees")
-      .select("*")
+      .select(EMPLOYEE_COLUMNS)
       .order("employee_code", { ascending: true });
     setError(error ? error.message : null);
-    setEmployees((data ?? []) as Employee[]);
+    setEmployees((data ?? []) as EmployeeRow[]);
     setEdits({});
     setLoading(false);
   }, []);
@@ -96,14 +96,21 @@ export default function EmployeesPage() {
     })();
   }, []);
 
+  /** Shows a saved row without loading the whole list again. */
+  function applySaved(saved: EmployeeRow) {
+    clearCache("employees");
+    setEmployees((list) => list.map((x) => (x.id === saved.id ? saved : x)));
+    setEdits({});
+  }
+
   const visible = employees.filter((e) => showInactive || e.is_active);
 
-  function patch(id: string, key: keyof Employee, value: unknown) {
+  function patch(id: string, key: keyof EmployeeRow, value: unknown) {
     setEdits((prev) => ({ ...prev, [id]: { ...prev[id], [key]: value } }));
   }
-  function valueOf<K extends keyof Employee>(e: Employee, key: K): Employee[K] {
+  function valueOf<K extends keyof EmployeeRow>(e: EmployeeRow, key: K): EmployeeRow[K] {
     const edit = edits[e.id];
-    return edit && key in edit ? (edit[key] as Employee[K]) : e[key];
+    return edit && key in edit ? (edit[key] as EmployeeRow[K]) : e[key];
   }
   const isDirty = (id: string) =>
     !!edits[id] && Object.keys(edits[id]).length > 0;
@@ -115,14 +122,14 @@ export default function EmployeesPage() {
     }));
   }
 
-  async function saveRow(e: Employee) {
+  async function saveRow(e: EmployeeRow) {
     if (!isDirty(e.id)) return;
     setSavingId(e.id);
     setError(null);
     const payType = valueOf(e, "pay_type");
     const shiftStart = toTimeInputValue(valueOf(e, "shift_start"));
     const shiftEnd = toTimeInputValue(valueOf(e, "shift_end"));
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from("employees")
       .update({
         name: valueOf(e, "name"),
@@ -139,21 +146,28 @@ export default function EmployeesPage() {
         grace_minutes: Number(valueOf(e, "grace_minutes")) || 0,
         sunday_overtime: valueOf(e, "sunday_overtime"),
       })
-      .eq("id", e.id);
+      .eq("id", e.id)
+      .select(EMPLOYEE_COLUMNS)
+      .single();
     setSavingId(null);
     if (error) setError(error.message);
-    else await load();
+    else applySaved(data as EmployeeRow);
   }
 
-  async function toggleActive(e: Employee) {
+  async function toggleActive(e: EmployeeRow) {
     setSavingId(e.id);
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from("employees")
       .update({ is_active: !e.is_active })
-      .eq("id", e.id);
+      .eq("id", e.id)
+      .select(EMPLOYEE_COLUMNS)
+      .single();
     setSavingId(null);
     if (error) setError(error.message);
-    else await load();
+    else {
+      setError(null);
+      applySaved(data as EmployeeRow);
+    }
   }
 
   async function addEmployee() {
@@ -177,6 +191,7 @@ export default function EmployeesPage() {
       sunday_overtime: newEmp.sunday_overtime,
       is_active: true,
     });
+    clearCache("employees");
     setAdding(false);
     if (error) {
       setError(error.message);

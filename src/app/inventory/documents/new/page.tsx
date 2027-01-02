@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Plus, X } from "lucide-react";
+import { clearCache } from "@/lib/dataCache";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/lib/auth";
 import { fmtAmt, num, round2, todayIso } from "@/lib/ledgers";
@@ -123,6 +124,7 @@ export default function NewInventoryDocumentPage() {
         created_at: new Date(now + i).toISOString(),
       })),
     );
+    clearCache("inventory_entries");
     if (lineErr) {
       const undone = await undoDocument(documentId);
       setBusy(false);

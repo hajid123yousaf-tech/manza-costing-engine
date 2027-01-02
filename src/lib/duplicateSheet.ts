@@ -8,24 +8,28 @@ import { supabase } from "./supabase";
  */
 export async function duplicateSheet(sourceId: string): Promise<string> {
   const [sheetRes, rmRes, fabConsRes, itemRes, sizeRes] = await Promise.all([
-    supabase.from("cost_sheets").select("*").eq("id", sourceId).single(),
+    supabase
+      .from("cost_sheets")
+      .select("title, customer_name, order_ref, display_currency, notes, imported_fabric_unit, local_fabric_unit")
+      .eq("id", sourceId)
+      .single(),
     supabase
       .from("cost_sheet_raw_materials")
-      .select("*")
+      .select("name, rate, sort_order, fabric_type")
       .eq("cost_sheet_id", sourceId)
       .order("sort_order", { ascending: true }),
     supabase
       .from("cost_sheet_fabric_consumption")
-      .select("*")
+      .select("fabric_type, size_id, consumption")
       .eq("cost_sheet_id", sourceId),
     supabase
       .from("cost_sheet_items")
-      .select("*")
+      .select("id, source_item_id, name, unit, rate, sort_order, varies_by_size, cost_sheet_item_size_rates(size_id, rate)")
       .eq("cost_sheet_id", sourceId)
       .order("sort_order", { ascending: true }),
     supabase
       .from("sizes")
-      .select("*")
+      .select("id, name, sort_order, is_active")
       .eq("cost_sheet_id", sourceId)
       .order("sort_order", { ascending: true }),
   ]);
@@ -83,12 +87,6 @@ export async function duplicateSheet(sourceId: string): Promise<string> {
     sort_order: r.sort_order ?? index,
     fabric_type: r.fabric_type ?? "local",
   }));
-  if (rmRows.length) {
-    const { error } = await supabase
-      .from("cost_sheet_raw_materials")
-      .insert(rmRows);
-    if (error) throw error;
-  }
 
   const consRows = (fabConsRes.data ?? [])
     .map((c) => ({
@@ -101,12 +99,6 @@ export async function duplicateSheet(sourceId: string): Promise<string> {
       (c): c is { cost_sheet_id: string; fabric_type: string; size_id: string; consumption: number } =>
         Boolean(c.size_id),
     );
-  if (consRows.length) {
-    const { error } = await supabase
-      .from("cost_sheet_fabric_consumption")
-      .insert(consRows);
-    if (error) throw error;
-  }
 
   const sourceItems = itemRes.data ?? [];
   const itemRows = sourceItems.map((i, index) => ({
@@ -118,23 +110,20 @@ export async function duplicateSheet(sourceId: string): Promise<string> {
     sort_order: i.sort_order ?? index,
     varies_by_size: i.varies_by_size ?? false,
   }));
+  const [rmIns, consIns, itemIns] = await Promise.all([
+    rmRows.length ? supabase.from("cost_sheet_raw_materials").insert(rmRows) : null,
+    consRows.length ? supabase.from("cost_sheet_fabric_consumption").insert(consRows) : null,
+    itemRows.length ? supabase.from("cost_sheet_items").insert(itemRows).select("id") : null,
+  ]);
+  const childErr = rmIns?.error ?? consIns?.error ?? itemIns?.error;
+  if (childErr) throw childErr;
+
   if (itemRows.length) {
-    const { data: insertedItems, error } = await supabase
-      .from("cost_sheet_items")
-      .insert(itemRows)
-      .select("id");
-    if (error) throw error;
-
-    const variesIds = sourceItems
+    const insertedItems = itemIns?.data;
+    const sizeRates = sourceItems
       .filter((i) => i.varies_by_size)
-      .map((i) => i.id as string);
-    if (variesIds.length && insertedItems) {
-      const { data: sizeRates, error: sizeRateErr } = await supabase
-        .from("cost_sheet_item_size_rates")
-        .select("cost_sheet_item_id, size_id, rate")
-        .in("cost_sheet_item_id", variesIds);
-      if (sizeRateErr) throw sizeRateErr;
-
+      .flatMap((i) => i.cost_sheet_item_size_rates.map((r) => ({ cost_sheet_item_id: i.id as string, ...r })));
+    if (sizeRates.length && insertedItems) {
       // Rows come back in insertion order, so index i lines up 1:1 with
       // sourceItems[i] — build the old-id -> new-id map from that pairing.
       const oldToNewId = new Map<string, string>();
@@ -142,7 +131,7 @@ export async function duplicateSheet(sourceId: string): Promise<string> {
         oldToNewId.set(src.id as string, insertedItems[i].id as string);
       });
 
-      const sizeRateRows = (sizeRates ?? [])
+      const sizeRateRows = sizeRates
         .map((r) => ({
           cost_sheet_item_id: oldToNewId.get(r.cost_sheet_item_id as string),
           size_id: oldToNewSizeId.get(r.size_id as string),

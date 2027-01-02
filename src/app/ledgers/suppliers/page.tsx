@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import { Pencil, X } from "lucide-react";
 import { EditOnly } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
+import { clearCache } from "@/lib/dataCache";
 import { useLedgerData } from "@/lib/ledgersData";
 import { downloadReportExcel } from "@/lib/ledgersExcel";
 import {
@@ -32,6 +33,7 @@ import {
   cn,
 } from "@/components/ui";
 import { AgeFromToggle, ExportButtons, PrintReport, ReportTableView } from "@/components/ledgers/LedgerUI";
+import { usePagedRows } from "@/components/usePagedRows";
 
 interface SupplierForm {
   id: string | null;
@@ -99,6 +101,7 @@ export default function SuppliersPage() {
       .filter((s) => !q || s.name.toLowerCase().includes(q) || (s.category ?? "").toLowerCase().includes(q))
       .map((s) => ({ s, ...supplierBalance(s, data.vouchers, L) }));
   }, [data, L, showInactive, search]);
+  const paged = usePagedRows(rows, `${showInactive}|${search}`);
   /** The PKR equivalent only says something for foreign-currency suppliers. */
   const hasForeign = rows.some(({ s }) => s.currency !== "PKR");
 
@@ -149,6 +152,7 @@ export default function SuppliersPage() {
     const res = form.id
       ? await supabase.from("ledger_suppliers").update(payload).eq("id", form.id)
       : await supabase.from("ledger_suppliers").insert(payload);
+    clearCache("ledger_suppliers");
     setSaving(false);
     if (res.error) {
       setError(res.error.message);
@@ -162,6 +166,7 @@ export default function SuppliersPage() {
   async function setActive(s: LedgerSupplier, active: boolean) {
     setError(null);
     const { error: err } = await supabase.from("ledger_suppliers").update({ is_active: active }).eq("id", s.id);
+    clearCache("ledger_suppliers");
     if (err) {
       setError(err.message);
       return;
@@ -308,7 +313,8 @@ export default function SuppliersPage() {
                 </div>
               }
             />
-            <Card className="mb-8 overflow-hidden">
+            <div className="mb-8">
+            <Card className="overflow-hidden">
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-[0.9rem]">
                   <thead>
@@ -323,7 +329,7 @@ export default function SuppliersPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {rows.map(({ s, balance, pkr }) => (
+                    {paged.rows.map(({ s, balance, pkr }) => (
                       <tr key={s.id} className="border-b border-hairline last:border-0">
                         <td className="px-2.5 py-2.5">
                           <Link href={`/ledgers/suppliers/${s.id}`} className={cn("font-medium text-ink hover:underline", !s.is_active && "opacity-55")}>
@@ -378,6 +384,8 @@ export default function SuppliersPage() {
                 </table>
               </div>
             </Card>
+            {paged.pager}
+            </div>
 
             {ageing ? (
               <>

@@ -1,30 +1,32 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useLedgerData } from "@/lib/ledgersData";
 import { downloadReportExcel } from "@/lib/ledgersExcel";
 import {
   bookTable,
   cashBook,
+  cashEntries,
   dateLabel,
   fmtBal,
   num,
-  periodFor,
   periodLabel,
-  type Period,
 } from "@/lib/ledgers";
 import { ButtonLink, Card, ErrorNote, PageHeader, SectionHeading, Spinner } from "@/components/ui";
-import { ExportButtons, PeriodFilter, PrintReport, ReportTableView } from "@/components/ledgers/LedgerUI";
+import { ExportButtons, PeriodFilter, PrintReport, ReportTableView, usePeriod, usePrintMode } from "@/components/ledgers/LedgerUI";
 
 export default function CashBookPage() {
   const { data, lookups: L, error, loading } = useLedgerData();
-  const [period, setPeriod] = useState<Period>(periodFor("this_month"));
+  const [period, setPeriod] = usePeriod("this_month");
+  const { mode: printing, print } = usePrintMode("report");
+
+  const entries = useMemo(() => (data && L ? cashEntries(data.vouchers, L) : null), [data, L]);
 
   const view = useMemo(() => {
-    if (!data || !L) return null;
-    const ledger = cashBook(data.settings, data.vouchers, L, period);
+    if (!data || !entries) return null;
+    const ledger = cashBook(data.settings, entries, period);
     return { ledger, table: bookTable(ledger) };
-  }, [data, L, period]);
+  }, [data, entries, period]);
 
   const pLabel = periodLabel(period);
   const openingNote = data?.settings?.cash_opening_date
@@ -52,7 +54,7 @@ export default function CashBookPage() {
               description={`${pLabel} · ${openingNote}`}
               action={
                 <ExportButtons
-                  onPrint={() => window.print()}
+                  onPrint={() => print()}
                   onExcel={() =>
                     downloadReportExcel(`Cash book ${pLabel}`, [
                       { name: "Cash book", subtitles: ["Cash book", `${pLabel} · Amounts in PKR`], tables: [view.table] },
@@ -65,7 +67,7 @@ export default function CashBookPage() {
           </>
         )}
       </div>
-      {view ? <PrintReport title="Cash book" subtitles={[pLabel, "Amounts in PKR"]} tables={[view.table]} /> : null}
+      {printing && view ? <PrintReport title="Cash book" subtitles={[pLabel, "Amounts in PKR"]} tables={[view.table]} /> : null}
     </>
   );
 }

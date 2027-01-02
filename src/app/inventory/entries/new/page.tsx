@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { clearCache } from "@/lib/dataCache";
 import { supabase } from "@/lib/supabase";
 import { fmtAmt, num, todayIso } from "@/lib/ledgers";
 import { REASONS, amountOf, loadStockItems, qtyText, type Direction, type StockItem } from "@/lib/inventory";
@@ -77,6 +78,7 @@ export default function StockEntryPage() {
       reference_no: form.reference_no.trim() || null,
       note: form.note.trim() || null,
     });
+    clearCache("inventory_entries");
     setBusy(false);
     if (err) {
       setError(err.message);

@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { History, Pencil, RotateCcw, X } from "lucide-react";
 import { AddOrEdit, EditOnly, useAuth } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
-import { clearVoucherCache, useLedgerData, type LedgerData } from "@/lib/ledgersData";
+import { clearCache } from "@/lib/dataCache";
+import { VOUCHER_COLUMNS, useLedgerData, type LedgerData } from "@/lib/ledgersData";
 import { downloadReportExcel } from "@/lib/ledgersExcel";
 import {
   VOUCHER_TYPES,
@@ -25,7 +26,6 @@ import {
   type LedgerVoucher,
   type Lookups,
   type PaymentMode,
-  type Period,
   type ReportTable,
   type VoucherType,
 } from "@/lib/ledgers";
@@ -41,7 +41,8 @@ import {
   SuccessNote,
   cn,
 } from "@/components/ui";
-import { ExportButtons, PeriodFilter, PrintReport, safeBack } from "@/components/ledgers/LedgerUI";
+import { ExportButtons, PeriodFilter, PrintReport, safeBack, usePeriod, usePrintMode } from "@/components/ledgers/LedgerUI";
+import { usePagedRows } from "@/components/usePagedRows";
 
 /* ---------- Form model ---------- */
 
@@ -167,7 +168,7 @@ function buildPayload(f: FormState, data: LedgerData): { payload?: Record<string
 export default function VouchersPage() {
   const { can } = useAuth();
   const canEdit = can("ledgers", "edit");
-  const { data, lookups: L, error, setError, loading, reload } = useLedgerData();
+  const { data, lookups: L, error, setError, loading, applyVoucher } = useLedgerData();
   const [form, setForm] = useState<FormState | null>(null);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -175,7 +176,8 @@ export default function VouchersPage() {
   const [voidingId, setVoidingId] = useState<string | null>(null);
   const [voidReason, setVoidReason] = useState("");
   const router = useRouter();
-  const [period, setPeriod] = useState<Period>(periodFor("this_month"));
+  const [period, setPeriod] = usePeriod("this_month");
+  const { mode: printing, print } = usePrintMode("report");
   /** Set when the form was opened from a ledger's edit link: Save / Cancel return there. */
   const [backTo, setBackTo] = useState<string | null>(null);
   const [deepLinkDone, setDeepLinkDone] = useState(false);
@@ -202,7 +204,7 @@ export default function VouchersPage() {
       }
       setForm(formFromVoucher(v));
     })();
-  }, [data, deepLinkDone, setError, canEdit]);
+  }, [data, deepLinkDone, setError, canEdit, setPeriod]);
 
   function closeForm() {
     setForm(null);
@@ -217,33 +219,51 @@ export default function VouchersPage() {
   const [supplierFilter, setSupplierFilter] = useState("all");
   const [modeFilter, setModeFilter] = useState<PaymentMode | "all">("all");
   const [statusFilter, setStatusFilter] = useState<"all" | "posted" | "void">("all");
+  const [searchText, setSearchText] = useState("");
+  /** What the list is filtered by: the search box, once typing has paused. */
   const [search, setSearch] = useState("");
+  useEffect(() => {
+    const id = window.setTimeout(() => setSearch(searchText), 300);
+    return () => window.clearTimeout(id);
+  }, [searchText]);
+
+  /** Newest first. Sorted once, so a filter only has to pick rows. */
+  const newestFirst = useMemo(
+    () =>
+      [...(data?.vouchers ?? [])].sort(
+        (a, b) => b.voucher_date.localeCompare(a.voucher_date) || b.created_at.localeCompare(a.created_at),
+      ),
+    [data],
+  );
 
   const filtered = useMemo(() => {
-    if (!data) return [];
     const q = search.trim().toLowerCase();
-    return data.vouchers
-      .filter((v) => inPeriod(v.voucher_date, period))
-      .filter((v) => typeFilter === "all" || v.voucher_type === typeFilter)
-      .filter((v) => supplierFilter === "all" || v.supplier_id === supplierFilter)
-      .filter((v) => modeFilter === "all" || v.payment_mode === modeFilter || v.to_mode === modeFilter)
-      .filter((v) => statusFilter === "all" || v.status === statusFilter)
-      .filter(
-        (v) =>
-          !q ||
+    return newestFirst.filter(
+      (v) =>
+        inPeriod(v.voucher_date, period) &&
+        (typeFilter === "all" || v.voucher_type === typeFilter) &&
+        (supplierFilter === "all" || v.supplier_id === supplierFilter) &&
+        (modeFilter === "all" || v.payment_mode === modeFilter || v.to_mode === modeFilter) &&
+        (statusFilter === "all" || v.status === statusFilter) &&
+        (!q ||
           (v.voucher_no ?? "").toLowerCase().includes(q) ||
           (v.reference_no ?? "").toLowerCase().includes(q) ||
-          (v.description ?? "").toLowerCase().includes(q),
-      )
-      .sort((a, b) => b.voucher_date.localeCompare(a.voucher_date) || b.created_at.localeCompare(a.created_at));
-  }, [data, period, typeFilter, supplierFilter, modeFilter, statusFilter, search]);
+          (v.description ?? "").toLowerCase().includes(q)),
+    );
+  }, [newestFirst, period, typeFilter, supplierFilter, modeFilter, statusFilter, search]);
+
+  const paged = usePagedRows(
+    filtered,
+    [period.from, period.to, typeFilter, supplierFilter, modeFilter, statusFilter, search].join("|"),
+  );
 
   const employeeName = useMemo(
     () => new Map((data?.employees ?? []).map((e) => [e.id, e.name])),
     [data],
   );
 
-  const table: ReportTable | null = useMemo(() => {
+  /** Every filtered voucher, for print and Excel. Built only when one of them is asked for. */
+  const buildTable = useCallback((): ReportTable | null => {
     if (!L) return null;
     const withEmployee = (v: LedgerVoucher) =>
       v.employee_id ? ` · Employee: ${employeeName.get(v.employee_id) ?? "—"}` : "";
@@ -272,6 +292,8 @@ export default function VouchersPage() {
     };
   }, [filtered, L, employeeName]);
 
+  const printTable = useMemo(() => (printing ? buildTable() : null), [printing, buildTable]);
+
   const filterSummary = useMemo(() => {
     const parts = [periodLabel(period)];
     if (typeFilter !== "all") parts.push(voucherTypeMeta(typeFilter).label);
@@ -293,21 +315,22 @@ export default function VouchersPage() {
     setError(null);
     setNotice(null);
     const res = form.id
-      ? await supabase.from("ledger_vouchers").update(payload).eq("id", form.id).select("voucher_no").single()
+      ? await supabase.from("ledger_vouchers").update(payload).eq("id", form.id).select(VOUCHER_COLUMNS).single()
       : await supabase
           .from("ledger_vouchers")
           .insert({ ...payload, voucher_type: form.voucher_type })
-          .select("voucher_no")
+          .select(VOUCHER_COLUMNS)
           .single();
-    clearVoucherCache();
     setSaving(false);
     if (res.error) {
+      clearCache("ledger_vouchers", "salary_payments");
       setError(res.error.message);
       return;
     }
-    const no = (res.data as { voucher_no: string | null } | null)?.voucher_no ?? "";
+    const saved = res.data as unknown as LedgerVoucher;
+    const no = saved.voucher_no ?? "";
     setNotice(form.id ? `Voucher ${no} updated.` : `Voucher saved as ${no}.`);
-    await reload();
+    applyVoucher(saved);
     closeForm();
   }
 
@@ -318,34 +341,38 @@ export default function VouchersPage() {
       return;
     }
     setError(null);
-    const { error: err } = await supabase
+    const { data: saved, error: err } = await supabase
       .from("ledger_vouchers")
       .update({ status: "void", void_reason: reason })
-      .eq("id", v.id);
-    clearVoucherCache();
+      .eq("id", v.id)
+      .select(VOUCHER_COLUMNS)
+      .single();
     if (err) {
+      clearCache("ledger_vouchers", "salary_payments");
       setError(err.message);
       return;
     }
     setVoidingId(null);
     setVoidReason("");
     setNotice(`Voucher ${v.voucher_no ?? ""} voided.`);
-    await reload();
+    applyVoucher(saved as unknown as LedgerVoucher);
   }
 
   async function restore(v: LedgerVoucher) {
     setError(null);
-    const { error: err } = await supabase
+    const { data: saved, error: err } = await supabase
       .from("ledger_vouchers")
       .update({ status: "posted", void_reason: null })
-      .eq("id", v.id);
-    clearVoucherCache();
+      .eq("id", v.id)
+      .select(VOUCHER_COLUMNS)
+      .single();
     if (err) {
+      clearCache("ledger_vouchers", "salary_payments");
       setError(err.message);
       return;
     }
     setNotice(`Voucher ${v.voucher_no ?? ""} restored.`);
-    await reload();
+    applyVoucher(saved as unknown as LedgerVoucher);
   }
 
   const suppliersForFilter = data?.suppliers ?? [];
@@ -423,8 +450,8 @@ export default function VouchersPage() {
                   <input
                     className="field max-w-[16rem]"
                     placeholder="Search no., reference, description"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
+                    value={searchText}
+                    onChange={(e) => setSearchText(e.target.value)}
                   />
                 </div>
               </div>
@@ -434,16 +461,16 @@ export default function VouchersPage() {
               title={`${filtered.length} voucher${filtered.length === 1 ? "" : "s"}`}
               description={filterSummary.join(" · ")}
               action={
-                table ? (
-                  <ExportButtons
-                    onPrint={() => window.print()}
-                    onExcel={() =>
-                      downloadReportExcel(`Vouchers ${periodLabel(period)}`, [
-                        { name: "Vouchers", subtitles: ["Voucher list", filterSummary.join(" · ")], tables: [table] },
-                      ])
-                    }
-                  />
-                ) : null
+                <ExportButtons
+                  onPrint={() => print()}
+                  onExcel={() => {
+                    const table = buildTable();
+                    if (!table) return;
+                    downloadReportExcel(`Vouchers ${periodLabel(period)}`, [
+                      { name: "Vouchers", subtitles: ["Voucher list", filterSummary.join(" · ")], tables: [table] },
+                    ]);
+                  }}
+                />
               }
             />
 
@@ -464,7 +491,7 @@ export default function VouchersPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {filtered.map((v) => {
+                    {paged.rows.map((v) => {
                       const isVoid = v.status === "void";
                       return (
                         <tr key={v.id} className="border-b border-hairline align-top last:border-0">
@@ -564,13 +591,14 @@ export default function VouchersPage() {
                 </table>
               </div>
             </Card>
+            {paged.pager}
           </>
         )}
       </div>
 
       {historyFor && L ? <HistoryDrawer key={historyFor.id} voucher={historyFor} L={L} employeeName={employeeName} onClose={() => setHistoryFor(null)} /> : null}
 
-      {table ? <PrintReport title="Voucher list" subtitles={filterSummary} tables={[table]} landscape /> : null}
+      {printTable ? <PrintReport title="Voucher list" subtitles={filterSummary} tables={[printTable]} landscape /> : null}
     </>
   );
 }

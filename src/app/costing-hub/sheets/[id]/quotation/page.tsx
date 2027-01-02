@@ -3,10 +3,12 @@
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { Printer, X } from "lucide-react";
+import { loadExchangeRates, loadProductNames, loadSheetSizes, rowsOf } from "@/lib/dataCache";
+import { sizeRateMap } from "@/lib/sheetTotals";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/lib/auth";
 import { computeSizeCost, rateForCurrency, sumRates, type CalcItem, type FabricCategoryCost } from "@/lib/costing";
-import type { FabricType, Size } from "@/lib/types";
+import type { FabricType } from "@/lib/types";
 import { Button, ButtonLink, Card, ErrorNote, Field, Spinner } from "@/components/ui";
 import {
   ORIGIN_PORT,
@@ -40,30 +42,27 @@ interface QuoteProduct {
 
 /**
  * Loads one saved cost sheet's sizes and final per-size price in USD, with the
- * same queries and computeSizeCost calculation as the cost sheet editor.
+ * same queries and computeSizeCost calculation as the cost sheet editor. Returns
+ * a function of the USD rate, so loading does not wait for the rates.
  */
-async function loadSheetQuote(sheetId: string, usdRate: number): Promise<QuoteProduct> {
-  const [sheetRes, sizeRes, rmRes, consRes, itemRes] = await Promise.all([
+async function loadSheetQuote(sheetId: string): Promise<(usdRate: number) => QuoteProduct> {
+  const [sheetRes, sizes, rmRes, consRes, itemRes, productNames] = await Promise.all([
     supabase.from("cost_sheets").select("title, customer_name").eq("id", sheetId).single(),
-    supabase.from("sizes").select("*").eq("cost_sheet_id", sheetId).eq("is_active", true).order("sort_order", { ascending: true }),
+    loadSheetSizes(sheetId),
     supabase.from("cost_sheet_raw_materials").select("rate, fabric_type").eq("cost_sheet_id", sheetId),
     supabase.from("cost_sheet_fabric_consumption").select("fabric_type, size_id, consumption").eq("cost_sheet_id", sheetId),
-    supabase.from("cost_sheet_items").select("*").eq("cost_sheet_id", sheetId).order("sort_order", { ascending: true }),
+    supabase
+      .from("cost_sheet_items")
+      .select("id, source_item_id, name, unit, rate, varies_by_size, cost_sheet_item_size_rates(size_id, rate)")
+      .eq("cost_sheet_id", sheetId)
+      .order("sort_order", { ascending: true }),
+    // Only used for the item name: without it the sheet title is shown.
+    loadProductNames().catch(() => []),
   ]);
-  const err = sheetRes.error || sizeRes.error || rmRes.error || consRes.error || itemRes.error;
+  const err = sheetRes.error || rmRes.error || consRes.error || itemRes.error;
   if (err || !sheetRes.data) throw new Error(err?.message ?? "Cost sheet not found.");
 
   const items = itemRes.data ?? [];
-  const itemIds = items.map((i) => i.id as string);
-  const sizeRateRes = itemIds.length
-    ? await supabase.from("cost_sheet_item_size_rates").select("cost_sheet_item_id, size_id, rate").in("cost_sheet_item_id", itemIds)
-    : { data: [] as { cost_sheet_item_id: string; size_id: string; rate: number }[], error: null };
-  const sizeRatesByItem = new Map<string, Record<string, number>>();
-  for (const r of sizeRateRes.data ?? []) {
-    const map = sizeRatesByItem.get(r.cost_sheet_item_id) ?? {};
-    map[r.size_id] = Number(r.rate);
-    sizeRatesByItem.set(r.cost_sheet_item_id, map);
-  }
   const calcItems: CalcItem[] = items.map((i, index) => ({
     id: i.id,
     name: i.name,
@@ -71,7 +70,7 @@ async function loadSheetQuote(sheetId: string, usdRate: number): Promise<QuotePr
     rate: Number(i.rate),
     sort_order: index,
     variesBySize: Boolean(i.varies_by_size),
-    sizeRates: sizeRatesByItem.get(i.id) ?? {},
+    sizeRates: sizeRateMap(i.cost_sheet_item_size_rates),
   }));
   const category = (type: FabricType): FabricCategoryCost => {
     const consumption: Record<string, number> = {};
@@ -85,24 +84,24 @@ async function loadSheetQuote(sheetId: string, usdRate: number): Promise<QuotePr
   const productIds = [...new Set(items.map((i) => i.source_item_id as string | null).filter((x): x is string => !!x))];
   let item = sheetRes.data.title as string;
   if (productIds.length) {
-    const { data: prods } = await supabase.from("products").select("id, name").in("id", productIds);
-    const names = (prods ?? []).map((p) => p.name as string);
+    const names = productNames.filter((p) => productIds.includes(p.id)).map((p) => p.name);
     if (names.length) item = names.join(" / ");
   }
 
-  return {
+  const sheet = sheetRes.data;
+  return (usdRate) => ({
     sheetId,
-    sheetTitle: sheetRes.data.title as string,
-    customerName: (sheetRes.data.customer_name as string | null) ?? "",
+    sheetTitle: sheet.title as string,
+    customerName: (sheet.customer_name as string | null) ?? "",
     item,
-    rows: ((sizeRes.data ?? []) as Size[]).map((s) => ({
+    rows: sizes.map((s) => ({
       sizeId: s.id,
       size: s.name,
       usd: computeSizeCost(s.id, imported, local, calcItems, usdRate).totalDisplay,
     })),
     freight: "0",
     insurance: "0",
-  };
+  });
 }
 
 /**
@@ -132,29 +131,36 @@ export default function QuotationPage() {
   useEffect(() => {
     if (!allowed) return;
     void (async () => {
-      const [rateRes, sheetsRes] = await Promise.all([
-        supabase.from("exchange_rates").select("currency_code, rate_to_pkr"),
-        supabase.from("cost_sheets").select("id, serial_number, title").order("serial_number", { ascending: false }),
+      const message = (e: unknown, fallback: string) => (e instanceof Error && e.message) || fallback;
+      const [reference, quote] = await Promise.all([
+        Promise.all([
+          loadExchangeRates(),
+          rowsOf<{ id: string; serial_number: number; title: string }>(
+            supabase.from("cost_sheets").select("id, serial_number, title").order("serial_number", { ascending: false }),
+          ),
+        ]).catch((e: unknown) => message(e, "Failed to load.")),
+        loadSheetQuote(id).catch((e: unknown) => message(e, "Cost sheet not found.")),
       ]);
-      if (rateRes.error || sheetsRes.error) {
-        setError(rateRes.error?.message ?? sheetsRes.error?.message ?? "Failed to load.");
+      if (typeof reference === "string") {
+        setError(reference);
         return;
       }
-      const rates = (rateRes.data ?? []).map((r) => ({ currency_code: r.currency_code as string, rate_to_pkr: Number(r.rate_to_pkr) }));
+      const [rateRows, sheetRows] = reference;
+      const rates = rateRows.map((r) => ({ currency_code: r.currency_code, rate_to_pkr: Number(r.rate_to_pkr) }));
       if (!rates.some((r) => r.currency_code === "USD" && r.rate_to_pkr > 0)) {
         setError("No USD exchange rate is set, so USD prices cannot be shown. Set it in the cost sheet's Exchange rates panel.");
         return;
       }
       const rate = rateForCurrency(rates, "USD");
-      setSheets((sheetsRes.data ?? []) as { id: string; serial_number: number; title: string }[]);
-      try {
-        const first = await loadSheetQuote(id, rate);
-        setUsdRate(rate);
-        setProducts([first]);
-        setCustomer(first.customerName);
-      } catch (e) {
-        setError(e instanceof Error ? e.message : "Cost sheet not found.");
+      setSheets(sheetRows);
+      if (typeof quote === "string") {
+        setError(quote);
+        return;
       }
+      const first = quote(rate);
+      setUsdRate(rate);
+      setProducts([first]);
+      setCustomer(first.customerName);
     })();
   }, [id, allowed]);
 
@@ -163,7 +169,7 @@ export default function QuotationPage() {
     setAdding(true);
     setError(null);
     try {
-      const p = await loadSheetQuote(sheetId, usdRate);
+      const p = (await loadSheetQuote(sheetId))(usdRate);
       setProducts((list) => [...(list ?? []), p]);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not add that cost sheet.");

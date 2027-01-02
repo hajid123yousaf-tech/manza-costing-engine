@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/lib/auth";
+import { clearCache } from "@/lib/dataCache";
 import { CATEGORIES, SUB_TYPES, categoryLabel, docModule, type Category, type DocType, type InventoryItem } from "@/lib/inventory";
 import { Button, Card, ErrorNote, Field, SectionHeading, cn } from "@/components/ui";
 
@@ -99,7 +100,7 @@ export function Pager({
   return (
     <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-[0.88rem] text-ink-soft">
       <span>
-        {page * pageSize + 1}–{Math.min((page + 1) * pageSize, count)} of {count}
+        {page * pageSize + 1}-{Math.min((page + 1) * pageSize, count)} of {count}
       </span>
       <div className="flex gap-2">
         <Button disabled={page === 0} onClick={() => onChange(page - 1)}>
@@ -198,6 +199,7 @@ export function ItemForm({
     const { error: err } = item
       ? await supabase.from("inventory_items").update(row).eq("id", item.id).select("id").single()
       : await supabase.from("inventory_items").insert(row).select("id").single();
+    clearCache("inventory_items");
     setBusy(false);
     if (err) {
       setError(err.code === "23505" ? `"${row.name}" already exists in ${categoryLabel(row.category)}.` : err.message);

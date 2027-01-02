@@ -21,6 +21,10 @@ import {
   StatusBadge,
 } from "@/components/ui";
 
+type RecentSheet = Pick<CostSheet, "id" | "serial_number" | "title" | "customer_name" | "status" | "display_currency" | "updated_at">;
+
+const countSheets = () => supabase.from("cost_sheets").select("id", { count: "exact", head: true });
+
 interface Kpis {
   total: number;
   draft: number;
@@ -31,26 +35,30 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [kpis, setKpis] = useState<Kpis>({ total: 0, draft: 0, archived: 0 });
-  const [recent, setRecent] = useState<CostSheet[]>([]);
+  const [recent, setRecent] = useState<RecentSheet[]>([]);
   const [totals, setTotals] = useState<Record<string, SheetTotal>>({});
 
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const [allRes, recentRes] = await Promise.all([
-        supabase.from("cost_sheets").select("id, status"),
+      const [allRes, draftRes, archivedRes, recentRes] = await Promise.all([
+        countSheets(),
+        countSheets().eq("status", "draft"),
+        countSheets().eq("status", "archived"),
         supabase
           .from("cost_sheets")
-          .select("*")
+          .select("id, serial_number, title, customer_name, status, display_currency, updated_at")
           .order("updated_at", { ascending: false })
           .limit(6),
       ]);
 
       if (cancelled) return;
 
-      if (allRes.error || recentRes.error) {
+      if (allRes.error || draftRes.error || archivedRes.error || recentRes.error) {
         setError(
           allRes.error?.message ||
+            draftRes.error?.message ||
+            archivedRes.error?.message ||
             recentRes.error?.message ||
             "Failed to load dashboard.",
         );
@@ -58,16 +66,19 @@ export default function DashboardPage() {
         return;
       }
 
-      const all = allRes.data ?? [];
       setKpis({
-        total: all.length,
-        draft: all.filter((s) => s.status === "draft").length,
-        archived: all.filter((s) => s.status === "archived").length,
+        total: allRes.count ?? 0,
+        draft: draftRes.count ?? 0,
+        archived: archivedRes.count ?? 0,
       });
 
-      const recentSheets = (recentRes.data ?? []) as CostSheet[];
+      const recentSheets = (recentRes.data ?? []) as RecentSheet[];
       setRecent(recentSheets);
-      setTotals(await loadSheetTotals(recentSheets));
+      try {
+        setTotals(await loadSheetTotals(recentSheets));
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Failed to load dashboard.");
+      }
       setLoading(false);
     })();
     return () => {

@@ -1,36 +1,45 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useParams } from "next/navigation";
 import { AddOrEdit, useAuth } from "@/lib/auth";
 import { downloadReportExcel } from "@/lib/ledgersExcel";
 import { employeeEntries, employeeLabel, useEmployeeLedgerSource } from "@/lib/employeeLedger";
-import { buildLedger, fmtAmt, fmtBal, inPeriod, ledgerTable, periodFor, periodLabel, round2, type Period } from "@/lib/ledgers";
+import { buildLedger, fmtAmt, fmtBal, inPeriod, ledgerTable, periodLabel, round2 } from "@/lib/ledgers";
 import { ButtonLink, Card, ErrorNote, PageHeader, Pill, SectionHeading, Spinner } from "@/components/ui";
-import { ExportButtons, PeriodFilter, PrintReport, ReportTableView } from "@/components/ledgers/LedgerUI";
+import { ExportButtons, PeriodFilter, PrintReport, ReportTableView, usePeriod, usePrintMode } from "@/components/ledgers/LedgerUI";
 
 /** One employee's own ledger. Every row has a pencil that opens its source entry for editing. */
 export default function EmployeeLedgerPage() {
   const { can } = useAuth();
   const params = useParams<{ id: string }>();
   const { src, error } = useEmployeeLedgerSource();
-  const [period, setPeriod] = useState<Period>(periodFor("this_fy"));
+  const [period, setPeriod] = usePeriod("this_fy");
+  const { mode: printing, print } = usePrintMode("report");
 
   const emp = src?.employees.find((e) => e.id === params.id) ?? null;
 
+  const list = useMemo(
+    () => (src && emp ? employeeEntries(src).filter((e) => e.employeeId === emp.id) : null),
+    [src, emp],
+  );
   const view = useMemo(() => {
-    if (!src || !emp) return null;
-    const list = employeeEntries(src).filter((e) => e.employeeId === emp.id);
+    if (!emp || !list) return null;
     const ledger = buildLedger(0, list, period);
-    const inP = list.filter((x) => inPeriod(x.date, period));
-    const sum = (k: string) => round2(inP.filter((x) => x.kind === k).reduce((s, x) => s + x.debit + x.credit, 0));
+    let salary = 0;
+    let paid = 0;
+    for (const x of list) {
+      if (!inPeriod(x.date, period)) continue;
+      if (x.kind === "salary") salary = salary + x.debit + x.credit;
+      else if (x.kind === "payment") paid = paid + x.debit + x.credit;
+    }
     return {
       ledger,
       table: ledgerTable(ledger, { title: `Ledger — ${employeeLabel(emp)}` }),
-      salary: sum("salary"),
-      paid: sum("payment"),
+      salary: round2(salary),
+      paid: round2(paid),
     };
-  }, [src, emp, period]);
+  }, [emp, list, period]);
 
   const pLabel = periodLabel(period);
   const label = emp ? employeeLabel(emp) : "";
@@ -71,7 +80,7 @@ export default function EmployeeLedgerPage() {
               description={`${pLabel} · Amounts in PKR · Use the pencil on a row to edit that entry (salary sheet, advance or payment voucher).`}
               action={
                 <ExportButtons
-                  onPrint={() => window.print()}
+                  onPrint={() => print()}
                   onExcel={() =>
                     downloadReportExcel(`Employee ledger ${label} ${pLabel}`, [
                       { name: "Ledger", subtitles: [`Employee ledger — ${label}`, `${pLabel} · Amounts in PKR`], tables: [view.table] },
@@ -89,7 +98,7 @@ export default function EmployeeLedgerPage() {
           </>
         )}
       </div>
-      {emp && view ? <PrintReport title={`Employee ledger — ${label}`} subtitles={[pLabel, "Amounts in PKR"]} tables={[view.table]} /> : null}
+      {printing && emp && view ? <PrintReport title={`Employee ledger — ${label}`} subtitles={[pLabel, "Amounts in PKR"]} tables={[view.table]} /> : null}
     </>
   );
 }

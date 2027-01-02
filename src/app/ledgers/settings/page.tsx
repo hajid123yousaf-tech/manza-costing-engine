@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { Pencil, X } from "lucide-react";
 import { EditOnly } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
+import { clearCache } from "@/lib/dataCache";
 import { useLedgerData } from "@/lib/ledgersData";
 import { dateLabel, fmtAmt, type LedgerBankAccount, type LedgerExpenseCategory } from "@/lib/ledgers";
 import {
@@ -92,6 +93,7 @@ export default function LedgerSettingsPage() {
     const res = bank.id
       ? await supabase.from("ledger_bank_accounts").update(payload).eq("id", bank.id)
       : await supabase.from("ledger_bank_accounts").insert(payload);
+    clearCache("ledger_bank_accounts");
     setSavingBank(false);
     if (res.error) {
       setError(res.error.message);
@@ -104,6 +106,7 @@ export default function LedgerSettingsPage() {
 
   async function toggleBank(b: LedgerBankAccount) {
     const { error: err } = await supabase.from("ledger_bank_accounts").update({ is_active: !b.is_active }).eq("id", b.id);
+    clearCache("ledger_bank_accounts");
     if (err) return setError(err.message);
     done(`${b.name} ${b.is_active ? "deactivated" : "reactivated"}.`);
     await reload();
@@ -116,6 +119,7 @@ export default function LedgerSettingsPage() {
     if (!name) return;
     const maxOrder = Math.max(0, ...(data?.categories.map((c) => c.sort_order) ?? [0]));
     const { error: err } = await supabase.from("ledger_expense_categories").insert({ name, sort_order: maxOrder + 1 });
+    clearCache("ledger_expense_categories");
     if (err) return setError(err.message);
     setNewCat("");
     done(`Category "${name}" added.`);
@@ -127,6 +131,7 @@ export default function LedgerSettingsPage() {
     const name = renaming.name.trim();
     if (!name) return setError("Category name cannot be empty.");
     const { error: err } = await supabase.from("ledger_expense_categories").update({ name }).eq("id", renaming.id);
+    clearCache("ledger_expense_categories");
     if (err) return setError(err.message);
     setRenaming(null);
     done(`Category renamed to "${name}".`);
@@ -138,6 +143,7 @@ export default function LedgerSettingsPage() {
       .from("ledger_expense_categories")
       .update({ is_active: !c.is_active })
       .eq("id", c.id);
+    clearCache("ledger_expense_categories");
     if (err) return setError(err.message);
     done(`"${c.name}" ${c.is_active ? "deactivated" : "reactivated"}.`);
     await reload();
@@ -154,6 +160,7 @@ export default function LedgerSettingsPage() {
       .from("ledger_settings")
       .update({ cash_opening_balance: bal, cash_opening_date: cash.date || null })
       .eq("id", 1);
+    clearCache("ledger_settings");
     setSavingCash(false);
     if (err) return setError(err.message);
     setCash(null);

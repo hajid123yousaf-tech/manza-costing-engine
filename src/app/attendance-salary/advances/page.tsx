@@ -4,11 +4,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Pencil } from "lucide-react";
 import { EditOnly } from "@/lib/auth";
+import { loadEmployeeList, type EmployeeListRow } from "@/lib/dataCache";
+import { fetchAllPages } from "@/lib/ledgersData";
 import { supabase } from "@/lib/supabase";
 import { advanceBalance, dateLabel, todayIso } from "@/lib/attendanceSalary";
 import { downloadAdvancesExcel } from "@/lib/attendanceSalaryExcel";
 import { formatMoney } from "@/lib/format";
-import { ADVANCE_TYPES, type AdvanceTransaction, type AdvanceType, type Employee } from "@/lib/types";
+import { ADVANCE_TYPES, type AdvanceTransaction, type AdvanceType } from "@/lib/types";
 import {
   Button,
   Card,
@@ -21,6 +23,9 @@ import {
   SuccessNote,
   cn,
 } from "@/components/ui";
+import { usePagedRows } from "@/components/usePagedRows";
+
+type Txn = Omit<AdvanceTransaction, "created_at">;
 
 interface NewTxn {
   employee_id: string;
@@ -37,8 +42,8 @@ function blankTxn(employeeId: string): NewTxn {
 export default function AdvancesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [employees, setEmployees] = useState<Employee[]>([]);
-  const [transactions, setTransactions] = useState<AdvanceTransaction[]>([]);
+  const [employees, setEmployees] = useState<EmployeeListRow[]>([]);
+  const [transactions, setTransactions] = useState<Txn[]>([]);
   const [filter, setFilter] = useState<string>("all");
   const [form, setForm] = useState<NewTxn>(blankTxn(""));
   const [submitting, setSubmitting] = useState(false);
@@ -52,23 +57,18 @@ export default function AdvancesPage() {
   const router = useRouter();
 
   const load = useCallback(async () => {
-    const [empRes, txnRes] = await Promise.all([
-      supabase.from("employees").select("*").order("employee_code", { ascending: true }),
-      supabase
-        .from("advance_transactions")
-        .select("*")
-        .order("date", { ascending: false })
-        .order("created_at", { ascending: false }),
-    ]);
-    if (empRes.error || txnRes.error) {
-      setError(empRes.error?.message || txnRes.error?.message || "Failed to load.");
-      setLoading(false);
-      return;
+    try {
+      const [emps, txns] = await Promise.all([
+        loadEmployeeList(),
+        fetchAllPages<Txn>("advance_transactions", "id, employee_id, date, type, amount, notes", ["date", "created_at", "id"]),
+      ]);
+      setEmployees(emps);
+      // Newest first.
+      setTransactions(txns.reverse());
+      setForm((f) => (f.employee_id ? f : blankTxn(emps.find((e) => e.is_active)?.id ?? emps[0]?.id ?? "")));
+    } catch (e) {
+      setError((e instanceof Error && e.message) || "Failed to load.");
     }
-    const emps = (empRes.data ?? []) as Employee[];
-    setEmployees(emps);
-    setTransactions((txnRes.data ?? []) as AdvanceTransaction[]);
-    setForm((f) => (f.employee_id ? f : blankTxn(emps.find((e) => e.is_active)?.id ?? emps[0]?.id ?? "")));
     setLoading(false);
   }, []);
 
@@ -78,7 +78,7 @@ export default function AdvancesPage() {
     })();
   }, [load]);
 
-  function startEdit(t: AdvanceTransaction) {
+  function startEdit(t: Txn) {
     setEditingId(t.id);
     setConfirmDelete(false);
     setNotice(null);
@@ -137,7 +137,7 @@ export default function AdvancesPage() {
   }
 
   const balances = useMemo(() => {
-    const byEmployee = new Map<string, AdvanceTransaction[]>();
+    const byEmployee = new Map<string, Txn[]>();
     for (const t of transactions) {
       const list = byEmployee.get(t.employee_id) ?? [];
       list.push(t);
@@ -158,6 +158,8 @@ export default function AdvancesPage() {
     () => (filter === "all" ? transactions : transactions.filter((t) => t.employee_id === filter)),
     [transactions, filter],
   );
+
+  const paged = usePagedRows(filteredTransactions, filter);
 
   const employeeName = (id: string) => employees.find((e) => e.id === id)?.name ?? "—";
 
@@ -412,7 +414,7 @@ export default function AdvancesPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredTransactions.map((t) => (
+                  {paged.rows.map((t) => (
                     <tr key={t.id} className="border-b border-hairline last:border-0">
                       <td className="px-4 py-2 text-ink-soft">{dateLabel(t.date)}</td>
                       <td className="px-4 py-2 font-medium text-ink">{employeeName(t.employee_id)}</td>
@@ -445,6 +447,7 @@ export default function AdvancesPage() {
               </table>
             </div>
           </Card>
+          {paged.pager}
         </>
       )}
       </div>
@@ -465,8 +468,8 @@ function AdvancesPrintView({
   employeeName,
 }: {
   scopeLabel: string;
-  balances: { employee: Employee; given: number; repaid: number; balance: number }[];
-  transactions: AdvanceTransaction[];
+  balances: { employee: EmployeeListRow; given: number; repaid: number; balance: number }[];
+  transactions: Txn[];
   employeeName: (id: string) => string;
 }) {
   if (balances.length === 0) return null;

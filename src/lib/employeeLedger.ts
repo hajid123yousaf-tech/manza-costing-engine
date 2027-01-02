@@ -5,15 +5,15 @@ import { supabase } from "./supabase";
 import { monthLabel, monthRange } from "./attendanceSalary";
 import type { AdvanceTransaction, Employee, SalaryLine, SalaryPeriod } from "./types";
 import { num, voucherEditHref, type LedgerEntry } from "./ledgers";
-import { cachedVouchers, fetchAllPages } from "./ledgersData";
+import { cached, loadEmployeeList, type EmployeeListRow } from "./dataCache";
+import { fetchAllPages } from "./ledgersData";
 
 /* Only the columns the employee ledgers read. */
-type LedgerEmployeeRow = Pick<Employee, "id" | "employee_code" | "name" | "designation" | "pay_type" | "is_active">;
 type LedgerPeriodRow = Pick<SalaryPeriod, "id" | "period_month" | "status">;
 type LedgerSalaryRow = Pick<SalaryLine, "id" | "period_id" | "employee_id" | "final_salary">;
 
 export interface EmployeeLedgerSource {
-  employees: LedgerEmployeeRow[];
+  employees: EmployeeListRow[];
   periods: LedgerPeriodRow[];
   lines: LedgerSalaryRow[];
   advances: AdvanceTransaction[];
@@ -109,11 +109,8 @@ export function employeeEntries(src: EmployeeLedgerSource): EmployeeEntry[] {
 }
 
 export async function fetchEmployeeLedgerSource(): Promise<EmployeeLedgerSource> {
-  const [e, p, lines, advances, payments] = await Promise.all([
-    supabase
-      .from("employees")
-      .select("id, employee_code, name, designation, pay_type, is_active")
-      .order("employee_code", { ascending: true }),
+  const [employees, p, lines, advances, payments] = await Promise.all([
+    loadEmployeeList(),
     supabase.from("salary_periods").select("id, period_month, status"),
     fetchAllPages<LedgerSalaryRow>("salary_lines", "id, period_id, employee_id, final_salary", ["id"]),
     fetchAllPages<AdvanceTransaction>(
@@ -121,7 +118,7 @@ export async function fetchEmployeeLedgerSource(): Promise<EmployeeLedgerSource>
       "id, employee_id, date, type, amount, notes, created_at",
       ["id"],
     ),
-    cachedVouchers("salary-payments", () =>
+    cached("salary_payments:all", () =>
       fetchAllPages<SalaryPaymentVoucher>(
         "ledger_vouchers",
         "id, voucher_no, voucher_date, employee_id, amount_pkr, reference_no, description, created_at",
@@ -130,10 +127,9 @@ export async function fetchEmployeeLedgerSource(): Promise<EmployeeLedgerSource>
       ),
     ),
   ]);
-  const err = e.error || p.error;
-  if (err) throw new Error(err.message);
+  if (p.error) throw new Error(p.error.message);
   return {
-    employees: (e.data ?? []) as LedgerEmployeeRow[],
+    employees,
     periods: (p.data ?? []) as LedgerPeriodRow[],
     lines,
     advances,

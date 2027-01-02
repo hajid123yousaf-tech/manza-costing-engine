@@ -12,6 +12,8 @@ import {
   Banknote,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
+import { loadEmployeeList, rowsOf } from "@/lib/dataCache";
+import { fetchAllPages } from "@/lib/ledgersData";
 import { supabase } from "@/lib/supabase";
 import { todayIso } from "@/lib/attendanceSalary";
 import { formatMoney } from "@/lib/format";
@@ -49,31 +51,20 @@ export default function AttendanceSalaryDashboard() {
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const [empRes, attRes, advRes] = await Promise.all([
-        supabase.from("employees").select("id, is_active"),
-        supabase
-          .from("attendance_records")
-          .select("status")
-          .eq("date", todayIso()),
-        supabase.from("advance_transactions").select("type, amount"),
-      ]);
+      const loaded = await Promise.all([
+        loadEmployeeList(),
+        rowsOf<Pick<AttendanceRecord, "status">>(supabase.from("attendance_records").select("status").eq("date", todayIso())),
+        fetchAllPages<Pick<AdvanceTransaction, "type" | "amount">>("advance_transactions", "type, amount", ["id"]),
+      ]).catch((e: unknown) => (e instanceof Error && e.message) || "Failed to load dashboard.");
 
       if (cancelled) return;
 
-      if (empRes.error || attRes.error || advRes.error) {
-        setError(
-          empRes.error?.message ||
-            attRes.error?.message ||
-            advRes.error?.message ||
-            "Failed to load dashboard.",
-        );
+      if (typeof loaded === "string") {
+        setError(loaded);
         setLoading(false);
         return;
       }
-
-      const employees = empRes.data ?? [];
-      const attendance = (attRes.data ?? []) as Pick<AttendanceRecord, "status">[];
-      const advances = (advRes.data ?? []) as Pick<AdvanceTransaction, "type" | "amount">[];
+      const [employees, attendance, advances] = loaded;
 
       setKpis({
         activeEmployees: employees.filter((e) => e.is_active).length,

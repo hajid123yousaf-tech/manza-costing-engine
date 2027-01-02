@@ -8,6 +8,18 @@ import {
   type Employee,
 } from "./types";
 
+/** What attendance and salary read of an employee. */
+export type EmployeeRow = Omit<Employee, "created_at">;
+export const EMPLOYEE_COLUMNS =
+  "id, employee_code, name, designation, pay_type, monthly_salary, daily_wage, staff_category, shift_start, shift_end, time_tracking_enabled, grace_minutes, sunday_overtime, is_active";
+
+/** What the monthly figures read of an attendance record. */
+export type AttendanceDay = Pick<AttendanceRecord, "employee_id" | "date" | "status" | "check_in" | "check_out">;
+export const ATTENDANCE_DAY_COLUMNS = "employee_id, date, status, check_in, check_out";
+
+export const SALARY_LINE_COLUMNS =
+  "id, period_id, employee_id, base_pay, per_day_rate, leave_days, deduction_days, gross_salary, overtime_amount, mess_allowance, advance_repayment, short_time_deduction, net_salary, final_salary, remarks";
+
 /** Round to 2dp, avoiding float noise (e.g. 12.000000000000002). */
 export function round2(n: number): number {
   return Math.round((Number.isFinite(n) ? n : 0) * 100) / 100;
@@ -130,7 +142,9 @@ export async function fetchCompanyPolicy(): Promise<{
 }> {
   const { data, error } = await supabase
     .from("company_policy")
-    .select("*")
+    .select(
+      "id, shift_start, shift_end, standard_hours, overtime_threshold_hours, overtime_multiplier, undertime_tolerance_minutes, undertime_mode, sunday_paid_leave, sunday_mode, days_basis, updated_at",
+    )
     .eq("id", 1)
     .maybeSingle();
   if (error) return { policy: DEFAULT_COMPANY_POLICY, error: error.message };
@@ -252,7 +266,7 @@ export function computeDayFlags(
 }
 
 /** Running balance for one employee: sum(given) - sum(repaid). */
-export function advanceBalance(transactions: AdvanceTransaction[]): number {
+export function advanceBalance(transactions: Pick<AdvanceTransaction, "type" | "amount">[]): number {
   return transactions.reduce(
     (sum, t) => sum + (t.type === "given" ? Number(t.amount) : -Number(t.amount)),
     0,
@@ -355,10 +369,10 @@ const blankStats = (): MonthlyAttendanceStats => ({
  * employees with sunday_overtime = true.
  */
 export function computeMonthlyAttendanceStats(
-  employee: Employee,
+  employee: EmployeeRow,
   policy: CompanyPolicy,
   period: string,
-  records: AttendanceRecord[],
+  records: AttendanceDay[],
 ): MonthlyAttendanceStats {
   const stats = blankStats();
 
@@ -430,10 +444,10 @@ export interface GeneratedSalaryLine extends EditableSalaryFields {
  * mess allowance and the advance salary-deduction start at 0 for manual entry.
  */
 export function generateSalaryLine(
-  employee: Employee,
+  employee: EmployeeRow,
   policy: CompanyPolicy,
   period: string,
-  records: AttendanceRecord[],
+  records: AttendanceDay[],
 ): GeneratedSalaryLine {
   const isMonthly = employee.pay_type === "monthly";
   const dim = daysInMonth(period);

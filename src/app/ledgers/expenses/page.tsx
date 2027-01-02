@@ -1,37 +1,42 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useLedgerData } from "@/lib/ledgersData";
 import { downloadReportExcel } from "@/lib/ledgersExcel";
 import {
   inPeriod,
-  periodFor,
   periodLabel,
   round2,
-  type Period,
   type ReportTable,
 } from "@/lib/ledgers";
 import { monthLabel } from "@/lib/attendanceSalary";
 import { ButtonLink, Card, ErrorNote, PageHeader, SectionHeading, Spinner } from "@/components/ui";
-import { ExportButtons, PeriodFilter, PrintReport, ReportTableView } from "@/components/ledgers/LedgerUI";
+import { ExportButtons, PeriodFilter, PrintReport, ReportTableView, usePeriod, usePrintMode } from "@/components/ledgers/LedgerUI";
 
 export default function ExpensesPage() {
   const { data, lookups: L, error, loading } = useLedgerData();
-  const [period, setPeriod] = useState<Period>(periodFor("this_month"));
+  const [period, setPeriod] = usePeriod("this_month");
+  const { mode: printing, print } = usePrintMode("report");
 
   const view = useMemo(() => {
     if (!data || !L) return null;
-    const inRange = data.vouchers.filter(
-      (v) =>
-        v.status === "posted" &&
-        v.voucher_type === "expense" &&
-        inPeriod(v.voucher_date, period),
-    );
     const catName = (id: string | null) => (id ? (L.category.get(id)?.name ?? "Uncategorised") : "Uncategorised");
 
     // Totals per category, in the categories' own sort order.
     const byCat = new Map<string, { count: number; amount: number }>();
-    for (const v of inRange) {
+    // And per month and category, for the monthly summary.
+    const cell = new Map<string, number>();
+    const monthSet = new Set<string>();
+    let count = 0;
+    let sum = 0;
+    for (const v of data.vouchers) {
+      if (v.status !== "posted" || v.voucher_type !== "expense" || !inPeriod(v.voucher_date, period)) continue;
+      count += 1;
+      sum += v.amount_pkr;
+      const month = v.voucher_date.slice(0, 7);
+      monthSet.add(month);
+      const key = `${month}|${v.expense_category_id ?? ""}`;
+      cell.set(key, (cell.get(key) ?? 0) + v.amount_pkr);
       const k = v.expense_category_id ?? "";
       const cur = byCat.get(k) ?? { count: 0, amount: 0 };
       cur.count += 1;
@@ -43,7 +48,7 @@ export default function ExpensesPage() {
     for (const c of data.categories) if (c.is_active && !byCat.has(c.id)) byCat.set(c.id, { count: 0, amount: 0 });
     const catKeys = [...byCat.keys()].sort((a, b) => order.indexOf(a) - order.indexOf(b));
     const usedKeys = catKeys.filter((k) => byCat.get(k)!.count > 0);
-    const grand = round2(inRange.reduce((s, v) => s + v.amount_pkr, 0));
+    const grand = round2(sum);
     const categoryTable: ReportTable = {
       title: "Totals by category",
       headers: ["Category", "Vouchers", "Amount (PKR)", "Share"],
@@ -57,17 +62,12 @@ export default function ExpensesPage() {
             cells: [catName(k || null), String(c.count), round2(c.amount) || null, grand && c.amount ? `${((c.amount / grand) * 100).toFixed(1)}%` : "—"],
           };
         }),
-        { cells: ["Total", String(inRange.length), grand, grand ? "100.0%" : "—"], kind: "total" as const },
+        { cells: ["Total", String(count), grand, grand ? "100.0%" : "—"], kind: "total" as const },
       ],
     };
 
     // Monthly summary: one row per month, one column per category used.
-    const months = [...new Set(inRange.map((v) => v.voucher_date.slice(0, 7)))].sort();
-    const cell = new Map<string, number>();
-    for (const v of inRange) {
-      const key = `${v.voucher_date.slice(0, 7)}|${v.expense_category_id ?? ""}`;
-      cell.set(key, (cell.get(key) ?? 0) + v.amount_pkr);
-    }
+    const months = [...monthSet].sort();
     const monthlyTable: ReportTable = {
       title: "Monthly summary (PKR)",
       headers: ["Month", ...usedKeys.map((k) => catName(k || null)), "Total"],
@@ -121,7 +121,7 @@ export default function ExpensesPage() {
               description={pLabel}
               action={
                 <ExportButtons
-                  onPrint={() => window.print()}
+                  onPrint={() => print()}
                   onExcel={() =>
                     downloadReportExcel(`Expenses ${pLabel}`, [
                       { name: "By category", subtitles: ["Expense totals by category", pLabel], tables: [view.categoryTable] },
@@ -138,7 +138,7 @@ export default function ExpensesPage() {
           </>
         )}
       </div>
-      {view ? (
+      {printing && view ? (
         <PrintReport
           title="Expenses — by category"
           subtitles={[pLabel, "Amounts in PKR"]}

@@ -4,6 +4,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { EditOnly } from "@/lib/auth";
+import {
+  clearCache,
+  loadActiveProducts,
+  loadExchangeRates,
+  loadSheetSizes,
+  rowsOf,
+  type ProductRates,
+  type SheetSize,
+} from "@/lib/dataCache";
+import { sizeRateMap } from "@/lib/sheetTotals";
 import { supabase } from "@/lib/supabase";
 import {
   computeSizeCost,
@@ -24,8 +34,6 @@ import {
   sortCurrencyCodes,
   type CurrencyCode,
   type FabricType,
-  type Product,
-  type Size,
 } from "@/lib/types";
 import {
   Button,
@@ -164,11 +172,11 @@ export default function CostSheetEditorPage() {
   const [printLayout, setPrintLayout] = useState<LedgerLayout>("unified");
 
   // Reference data
-  const [sizes, setSizes] = useState<Size[]>([]);
+  const [sizes, setSizes] = useState<SheetSize[]>([]);
   const [rates, setRates] = useState<
     { currency_code: string; rate_to_pkr: number }[]
   >([]);
-  const [products, setProducts] = useState<Product[]>([]);
+  const [products, setProducts] = useState<ProductRates[]>([]);
   const [productSearch, setProductSearch] = useState("");
   const [selectedProductId, setSelectedProductId] = useState("");
 
@@ -205,49 +213,60 @@ export default function CostSheetEditorPage() {
   const [items, setItems] = useState<ItemRow[]>([]);
 
   const load = useCallback(async () => {
-    const sizeQuery = isNew
-      ? Promise.resolve({ data: [] as Size[], error: null })
-      : supabase
-          .from("sizes")
-          .select("*")
-          .eq("cost_sheet_id", routeId)
-          .eq("is_active", true)
-          .order("sort_order", { ascending: true });
-    const [sizeRes, rateRes, prodRes, sheetsRes] = await Promise.all([
-      sizeQuery,
-      supabase.from("exchange_rates").select("currency_code, rate_to_pkr"),
-      supabase
-        .from("products")
-        .select("*")
-        .eq("is_active", true)
-        .order("sort_order", { ascending: true }),
-      supabase
-        .from("cost_sheets")
-        .select("id, serial_number, title")
-        .order("serial_number", { ascending: false }),
+    const sheetQueries = isNew
+      ? null
+      : Promise.all([
+          supabase
+            .from("cost_sheets")
+            .select(
+              "serial_number, created_at, status, title, customer_name, order_ref, display_currency, notes, imported_fabric_unit, local_fabric_unit",
+            )
+            .eq("id", routeId)
+            .single(),
+          supabase
+            .from("cost_sheet_raw_materials")
+            .select("id, name, rate, fabric_type")
+            .eq("cost_sheet_id", routeId)
+            .order("sort_order", { ascending: true }),
+          supabase
+            .from("cost_sheet_fabric_consumption")
+            .select("fabric_type, size_id, consumption")
+            .eq("cost_sheet_id", routeId),
+          supabase
+            .from("cost_sheet_items")
+            .select("id, source_item_id, name, unit, rate, varies_by_size, cost_sheet_item_size_rates(size_id, rate)")
+            .eq("cost_sheet_id", routeId)
+            .order("sort_order", { ascending: true }),
+        ]);
+    const [reference, sheetData] = await Promise.all([
+      Promise.all([
+        isNew ? Promise.resolve<SheetSize[]>([]) : loadSheetSizes(routeId),
+        loadExchangeRates(),
+        loadActiveProducts(),
+        rowsOf<SheetRef>(
+          supabase
+            .from("cost_sheets")
+            .select("id, serial_number, title")
+            .order("serial_number", { ascending: false }),
+        ),
+      ]).catch((e: unknown) => (e instanceof Error && e.message) || "Failed to load reference data."),
+      sheetQueries,
     ]);
 
-    if (sizeRes.error || rateRes.error || prodRes.error || sheetsRes.error) {
-      setError(
-        sizeRes.error?.message ||
-          rateRes.error?.message ||
-          prodRes.error?.message ||
-          sheetsRes.error?.message ||
-          "Failed to load reference data.",
-      );
+    if (typeof reference === "string") {
+      setError(reference);
       setLoading(false);
       return;
     }
+    const [sheetSizes, rateRows, productRows, sheetRefs] = reference;
 
     setError(null);
-    setSizes((sizeRes.data ?? []) as Size[]);
-    setRates(rateRes.data ?? []);
-    setProducts((prodRes.data ?? []) as Product[]);
-    setOtherSheets(
-      ((sheetsRes.data ?? []) as SheetRef[]).filter((s) => s.id !== routeId),
-    );
+    setSizes(sheetSizes);
+    setRates(rateRows);
+    setProducts(productRows);
+    setOtherSheets(sheetRefs.filter((s) => s.id !== routeId));
 
-    if (isNew) {
+    if (!sheetData) {
       setSerialNumber(null);
       setCreatedAt(null);
       setStatus("draft");
@@ -264,42 +283,12 @@ export default function CostSheetEditorPage() {
       return;
     }
 
-    const [sheetRes, rmRes, consRes, itemRes] = await Promise.all([
-      supabase.from("cost_sheets").select("*").eq("id", routeId).single(),
-      supabase
-        .from("cost_sheet_raw_materials")
-        .select("*")
-        .eq("cost_sheet_id", routeId)
-        .order("sort_order", { ascending: true }),
-      supabase
-        .from("cost_sheet_fabric_consumption")
-        .select("*")
-        .eq("cost_sheet_id", routeId),
-      supabase
-        .from("cost_sheet_items")
-        .select("*")
-        .eq("cost_sheet_id", routeId)
-        .order("sort_order", { ascending: true }),
-    ]);
+    const [sheetRes, rmRes, consRes, itemRes] = sheetData;
 
     if (sheetRes.error || !sheetRes.data) {
       setError("Cost sheet not found.");
       setLoading(false);
       return;
-    }
-
-    const itemIds = (itemRes.data ?? []).map((i) => i.id as string);
-    const sizeRateRes = itemIds.length
-      ? await supabase
-          .from("cost_sheet_item_size_rates")
-          .select("cost_sheet_item_id, size_id, rate")
-          .in("cost_sheet_item_id", itemIds)
-      : { data: [] as { cost_sheet_item_id: string; size_id: string; rate: number }[] };
-    const sizeRatesByItem = new Map<string, Record<string, number>>();
-    for (const r of sizeRateRes.data ?? []) {
-      const map = sizeRatesByItem.get(r.cost_sheet_item_id) ?? {};
-      map[r.size_id] = Number(r.rate);
-      sizeRatesByItem.set(r.cost_sheet_item_id, map);
     }
 
     const sheet = sheetRes.data;
@@ -342,7 +331,7 @@ export default function CostSheetEditorPage() {
         unit: i.unit,
         rate: Number(i.rate),
         varies_by_size: Boolean(i.varies_by_size),
-        sizeRates: sizeRatesByItem.get(i.id) ?? {},
+        sizeRates: sizeRateMap(i.cost_sheet_item_size_rates),
       })),
     );
 
@@ -361,10 +350,11 @@ export default function CostSheetEditorPage() {
    * Exchange rates panel so a rate change there is reflected immediately.
    */
   const refetchRates = useCallback(async () => {
-    const { data, error } = await supabase
-      .from("exchange_rates")
-      .select("currency_code, rate_to_pkr");
-    if (!error) setRates(data ?? []);
+    try {
+      setRates(await loadExchangeRates());
+    } catch {
+      // Keep the rates already on the page.
+    }
   }, []);
 
   /* ---------- derived ---------- */
@@ -498,20 +488,21 @@ export default function CostSheetEditorPage() {
         is_active: true,
         cost_sheet_id: routeId,
       })
-      .select("*")
+      .select("id, name, sort_order")
       .single();
+    clearCache("sizes");
     setSavingSize(false);
     if (error || !data) {
       setError(error?.message ?? "Could not add the size.");
       return;
     }
-    setSizes((prev) => [...prev, data as Size]);
+    setSizes((prev) => [...prev, data as SheetSize]);
     setNewSizeName("");
     setAddingSize(false);
     setNotice(`Added size "${name}".`);
   }
 
-  function startEditSize(s: Size) {
+  function startEditSize(s: SheetSize) {
     setEditingSizeId(s.id);
     setEditSizeName(s.name);
   }
@@ -526,6 +517,7 @@ export default function CostSheetEditorPage() {
       .from("sizes")
       .update({ name })
       .eq("id", editingSizeId);
+    clearCache("sizes");
     setSavingSize(false);
     if (error) {
       setError(error.message);
@@ -545,6 +537,7 @@ export default function CostSheetEditorPage() {
       .from("sizes")
       .update({ is_active: false })
       .eq("id", editingSizeId);
+    clearCache("sizes");
     setSavingSize(false);
     if (error) {
       setError(error.message);
@@ -701,19 +694,16 @@ export default function CostSheetEditorPage() {
 
   /* ---------- persistence ---------- */
 
+  async function deleteChildren(sheetId: string) {
+    await Promise.all([
+      supabase.from("cost_sheet_fabric_consumption").delete().eq("cost_sheet_id", sheetId),
+      supabase.from("cost_sheet_items").delete().eq("cost_sheet_id", sheetId),
+      supabase.from("cost_sheet_raw_materials").delete().eq("cost_sheet_id", sheetId),
+    ]);
+  }
+
   async function persistChildren(sheetId: string) {
-    await supabase
-      .from("cost_sheet_fabric_consumption")
-      .delete()
-      .eq("cost_sheet_id", sheetId);
-    await supabase
-      .from("cost_sheet_items")
-      .delete()
-      .eq("cost_sheet_id", sheetId);
-    await supabase
-      .from("cost_sheet_raw_materials")
-      .delete()
-      .eq("cost_sheet_id", sheetId);
+    await deleteChildren(sheetId);
 
     const rmRows = FABRIC_CATEGORIES.flatMap((cat) =>
       fabric
@@ -727,12 +717,6 @@ export default function CostSheetEditorPage() {
           fabric_type: r.fabricType,
         })),
     );
-    if (rmRows.length) {
-      const { error } = await supabase
-        .from("cost_sheet_raw_materials")
-        .insert(rmRows);
-      if (error) throw error;
-    }
 
     const sizeIds = new Set(sizes.map((s) => s.id));
     const consRows: {
@@ -754,12 +738,6 @@ export default function CostSheetEditorPage() {
         });
       }
     }
-    if (consRows.length) {
-      const { error } = await supabase
-        .from("cost_sheet_fabric_consumption")
-        .insert(consRows);
-      if (error) throw error;
-    }
 
     const keptItems = items.filter(
       (i) =>
@@ -778,10 +756,14 @@ export default function CostSheetEditorPage() {
       sort_order: index,
       varies_by_size: i.varies_by_size,
     }));
-    if (itemRows.length) {
-      const { error } = await supabase.from("cost_sheet_items").insert(itemRows);
-      if (error) throw error;
-    }
+    // These three do not depend on each other. All have finished before an error is
+    // thrown, so a rollback never races an insert.
+    const inserted = await Promise.all([
+      rmRows.length ? supabase.from("cost_sheet_raw_materials").insert(rmRows) : null,
+      consRows.length ? supabase.from("cost_sheet_fabric_consumption").insert(consRows) : null,
+      itemRows.length ? supabase.from("cost_sheet_items").insert(itemRows) : null,
+    ]);
+    for (const res of inserted) if (res?.error) throw res.error;
 
     const sizeRateRows = keptItems
       .filter((i) => i.varies_by_size)
@@ -886,18 +868,7 @@ export default function CostSheetEditorPage() {
     setSaving(true);
     setError(null);
     try {
-      await supabase
-        .from("cost_sheet_fabric_consumption")
-        .delete()
-        .eq("cost_sheet_id", routeId);
-      await supabase
-        .from("cost_sheet_items")
-        .delete()
-        .eq("cost_sheet_id", routeId);
-      await supabase
-        .from("cost_sheet_raw_materials")
-        .delete()
-        .eq("cost_sheet_id", routeId);
+      await deleteChildren(routeId);
       const { error } = await supabase
         .from("cost_sheets")
         .delete()

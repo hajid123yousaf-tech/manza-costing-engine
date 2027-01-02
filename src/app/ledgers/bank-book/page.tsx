@@ -5,20 +5,20 @@ import { useLedgerData } from "@/lib/ledgersData";
 import { downloadReportExcel } from "@/lib/ledgersExcel";
 import {
   bankBook,
+  bankEntries,
   bookTable,
   dateLabel,
   fmtBal,
   num,
-  periodFor,
   periodLabel,
-  type Period,
 } from "@/lib/ledgers";
 import { ButtonLink, Card, EmptyState, ErrorNote, PageHeader, SectionHeading, Spinner } from "@/components/ui";
-import { ExportButtons, PeriodFilter, PrintReport, ReportTableView } from "@/components/ledgers/LedgerUI";
+import { ExportButtons, PeriodFilter, PrintReport, ReportTableView, usePeriod, usePrintMode } from "@/components/ledgers/LedgerUI";
 
 export default function BankBookPage() {
   const { data, lookups: L, error, loading } = useLedgerData();
-  const [period, setPeriod] = useState<Period>(periodFor("this_month"));
+  const [period, setPeriod] = usePeriod("this_month");
+  const { mode: printing, print } = usePrintMode("report");
   const [picked, setPicked] = useState<string>("");
 
   // Preselect from ?account= (links from the Ledgers overview). Read directly
@@ -33,11 +33,15 @@ export default function BankBookPage() {
   const accountId = picked || data?.banks.find((b) => b.is_active)?.id || data?.banks[0]?.id || "";
   const account = data?.banks.find((b) => b.id === accountId) ?? null;
 
+  const entries = useMemo(
+    () => (data && L && account ? bankEntries(account, data.vouchers, L) : null),
+    [data, L, account],
+  );
   const view = useMemo(() => {
-    if (!data || !L || !account) return null;
-    const ledger = bankBook(account, data.vouchers, L, period);
+    if (!account || !entries) return null;
+    const ledger = bankBook(account, entries, period);
     return { ledger, table: bookTable(ledger) };
-  }, [data, L, account, period]);
+  }, [account, entries, period]);
 
   const pLabel = periodLabel(period);
   const accountLabel = account
@@ -80,7 +84,7 @@ export default function BankBookPage() {
                   description={`${accountLabel} · ${pLabel} · Opening ${fmtBal(num(account.opening_balance))}${account.opening_date ? ` as of ${dateLabel(account.opening_date)}` : ""}`}
                   action={
                     <ExportButtons
-                      onPrint={() => window.print()}
+                      onPrint={() => print()}
                       onExcel={() =>
                         downloadReportExcel(`Bank book ${account.name} ${pLabel}`, [
                           {
@@ -99,7 +103,7 @@ export default function BankBookPage() {
           </>
         )}
       </div>
-      {account && view ? (
+      {printing && account && view ? (
         <PrintReport
           title={`Bank book — ${accountLabel}`}
           subtitles={[pLabel, `Amounts in ${account.currency}`]}

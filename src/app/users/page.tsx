@@ -53,6 +53,8 @@ function signupClient() {
   });
 }
 
+const USER_COLUMNS = "user_id, email, role, permissions, created_at";
+
 /** Owner only (the app shell redirects everyone else away). Add users and set what each can open. */
 export default function UsersPage() {
   const { session } = useAuth();
@@ -66,7 +68,7 @@ export default function UsersPage() {
   const [savingId, setSavingId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const { data, error: err } = await supabase.from("user_roles").select("*").order("email", { ascending: true });
+    const { data, error: err } = await supabase.from("user_roles").select(USER_COLUMNS).order("email", { ascending: true });
     if (err) {
       setError(err.message);
       return;
@@ -152,18 +154,18 @@ export default function UsersPage() {
     setError(null);
     setNotice(null);
     // .single() turns an update that changed no row into an error.
-    const { error: err } = await supabase
+    const { data: saved, error: err } = await supabase
       .from("user_roles")
       .update({ role: roleOf(access.preset), permissions: access.permissions })
       .eq("user_id", r.user_id)
-      .select("user_id")
+      .select(USER_COLUMNS)
       .single();
     setSavingId(null);
     if (err) {
       setError(err.message);
       return;
     }
-    await load();
+    setRows((list) => (list ?? []).map((x) => (x.user_id === r.user_id ? (saved as UserRoleRow) : x)));
     setDrafts((d) => Object.fromEntries(Object.entries(d).filter(([id]) => id !== r.user_id)));
     setNotice(`Access saved for ${r.email}. It applies the next time they open or refresh the app.`);
   }

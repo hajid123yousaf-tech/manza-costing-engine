@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { EditOnly } from "@/lib/auth";
+import { clearCache } from "@/lib/dataCache";
 import { supabase } from "@/lib/supabase";
 import { PRODUCT_COST_FIELDS, type Product } from "@/lib/types";
 import {
@@ -23,6 +24,9 @@ const BLANK: Record<RateKey, number> = {
   packing_rate: 0,
 };
 
+const PRODUCT_COLUMNS =
+  "id, name, cutting_rate, stitching_rate, threading_rate, packing_rate, is_active, sort_order, created_at";
+
 const numOrZero = (v: string) => (v === "" ? 0 : Number(v));
 const editValue = (n: number) => (n === 0 ? "" : n);
 
@@ -42,7 +46,7 @@ export default function ProductsPage() {
   const load = useCallback(async () => {
     const { data, error } = await supabase
       .from("products")
-      .select("*")
+      .select(PRODUCT_COLUMNS)
       .order("sort_order", { ascending: true });
     setError(error ? error.message : null);
     setProducts((data ?? []) as Product[]);
@@ -55,6 +59,13 @@ export default function ProductsPage() {
       await load();
     })();
   }, [load]);
+
+  /** Shows a saved row without loading the whole list again. */
+  function applySaved(saved: Product) {
+    clearCache("products");
+    setProducts((list) => list.map((x) => (x.id === saved.id ? saved : x)));
+    setEdits({});
+  }
 
   const visible = products.filter((p) => showInactive || p.is_active);
 
@@ -73,7 +84,7 @@ export default function ProductsPage() {
     if (!e) return;
     setSavingId(p.id);
     setError(null);
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from("products")
       .update({
         name: (e.name ?? p.name) as string,
@@ -82,21 +93,28 @@ export default function ProductsPage() {
         threading_rate: Number(e.threading_rate ?? p.threading_rate) || 0,
         packing_rate: Number(e.packing_rate ?? p.packing_rate) || 0,
       })
-      .eq("id", p.id);
+      .eq("id", p.id)
+      .select(PRODUCT_COLUMNS)
+      .single();
     setSavingId(null);
     if (error) setError(error.message);
-    else await load();
+    else applySaved(data as Product);
   }
 
   async function toggleActive(p: Product) {
     setSavingId(p.id);
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from("products")
       .update({ is_active: !p.is_active })
-      .eq("id", p.id);
+      .eq("id", p.id)
+      .select(PRODUCT_COLUMNS)
+      .single();
     setSavingId(null);
     if (error) setError(error.message);
-    else await load();
+    else {
+      setError(null);
+      applySaved(data as Product);
+    }
   }
 
   async function move(index: number, dir: -1 | 1) {
@@ -109,6 +127,7 @@ export default function ProductsPage() {
       { ...a, sort_order: b.sort_order },
       { ...b, sort_order: a.sort_order },
     ]);
+    clearCache("products");
     setSavingId(null);
     if (error) setError(error.message);
     else await load();
@@ -132,6 +151,7 @@ export default function ProductsPage() {
       sort_order: nextOrder,
       is_active: true,
     });
+    clearCache("products");
     setAdding(false);
     if (error) {
       setError(error.message);

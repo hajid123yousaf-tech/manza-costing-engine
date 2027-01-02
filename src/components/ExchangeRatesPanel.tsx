@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { EditOnly } from "@/lib/auth";
+import { clearCache } from "@/lib/dataCache";
 import { supabase } from "@/lib/supabase";
 import { sortCurrencyCodes, type CurrencyCode, type ExchangeRate } from "@/lib/types";
 import { formatDateTime } from "@/lib/format";
@@ -51,7 +52,7 @@ export function ExchangeRatesPanel({
 
   async function load() {
     setLoading(true);
-    const { data, error } = await supabase.from("exchange_rates").select("*");
+    const { data, error } = await supabase.from("exchange_rates").select("id, currency_code, rate_to_pkr, updated_at");
     setError(error ? error.message : null);
     const list = (data ?? []) as ExchangeRate[];
     const order = sortCurrencyCodes(list.map((r) => r.currency_code));
@@ -89,6 +90,7 @@ export function ExchangeRatesPanel({
       .from("exchange_rates")
       .update({ rate_to_pkr: value, updated_at: new Date().toISOString() })
       .eq("currency_code", code);
+    clearCache("exchange_rates");
     setSavingCode(null);
     if (error) {
       setError(error.message);
@@ -122,6 +124,7 @@ export function ExchangeRatesPanel({
       rate_to_pkr: value,
       updated_at: new Date().toISOString(),
     });
+    clearCache("exchange_rates");
     setAdding(false);
     if (error) {
       setError(error.message);
@@ -162,6 +165,7 @@ export function ExchangeRatesPanel({
       .from("exchange_rates")
       .delete()
       .eq("currency_code", code);
+    clearCache("exchange_rates");
     setRemovingCode(null);
     setConfirmRemoveCode(null);
     if (deleteError) {

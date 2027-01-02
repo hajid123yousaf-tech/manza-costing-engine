@@ -7,6 +7,7 @@ import { fmtAmt, round2 } from "@/lib/ledgers";
 import { CATEGORIES, SUB_TYPES, categoryLabel, isLow, loadStockItems, qtyText, subTypeLabel, type Category, type StockItem } from "@/lib/inventory";
 import { ItemForm, Tabs } from "@/components/inventory/InventoryUI";
 import { Button, ButtonLink, Card, ErrorNote, PageHeader, Pill, Spinner, SuccessNote, cn } from "@/components/ui";
+import { usePagedRows } from "@/components/usePagedRows";
 
 const TABS: { value: Category | "all"; label: string }[] = [{ value: "all", label: "All" }, ...CATEGORIES];
 
@@ -52,7 +53,11 @@ export default function InventoryPage() {
   );
 
   const q = search.trim().toLowerCase();
-  const shown = (items ?? []).filter((i) => (tab === "all" || i.category === tab) && (subType === "all" || i.sub_type === subType) && (!q || i.name.toLowerCase().includes(q)));
+  const shown = useMemo(
+    () => (items ?? []).filter((i) => (tab === "all" || i.category === tab) && (subType === "all" || i.sub_type === subType) && (!q || i.name.toLowerCase().includes(q))),
+    [items, tab, subType, q],
+  );
+  const paged = usePagedRows(shown, `${tab}|${subType}|${q}|${showInactive}`);
 
   return (
     <div>
@@ -166,7 +171,7 @@ export default function InventoryPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {shown.map((i) => {
+                  {paged.rows.map((i) => {
                     const low = i.is_active && isLow(i);
                     return (
                       <tr key={i.id} className={cn("border-b border-hairline last:border-0", low && "bg-[#fdf2f2]", !i.is_active && "opacity-55")}>
@@ -209,6 +214,7 @@ export default function InventoryPage() {
               </table>
             </div>
           </Card>
+          {paged.pager}
         </>
       )}
     </div>

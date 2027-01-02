@@ -1,4 +1,5 @@
 /** Standalone stock register (tables: inventory_items, inventory_entries, inventory_documents). */
+import { cached } from "./dataCache";
 import { formatNumber } from "./format";
 import { num, round2 } from "./ledgers";
 import { fetchAllPages } from "./ledgersData";
@@ -128,32 +129,43 @@ export function computeStock(item: Pick<InventoryItem, "opening_qty" | "opening_
   return { onHand, lastRate, averageRate, value: round2(onHand * averageRate) };
 }
 
+/* Cached for 60 seconds: clear "inventory_items" or "inventory_entries" after writing to one. */
+
 /** Active items by name, without quantities or rates. */
 export function loadItemNames(): Promise<NamedItem[]> {
-  return fetchAllPages<NamedItem>("inventory_items", "id, name, unit, category, sub_type", ["name", "id"], (q) => q.eq("is_active", true));
+  return cached("inventory_items:names", () =>
+    fetchAllPages<NamedItem>("inventory_items", "id, name, unit, category, sub_type", ["name", "id"], (q) => q.eq("is_active", true)),
+  );
 }
 
-/** Items (by name) with their current stock. */
-export async function loadStockItems(includeInactive = false): Promise<StockItem[]> {
-  const [items, entries] = await Promise.all([
-    fetchAllPages<InventoryItem>("inventory_items", ITEM_COLUMNS, ["name", "id"], (q) =>
-      includeInactive ? q : q.eq("is_active", true),
-    ),
+/** Every item by name, inactive ones too. */
+export function loadItems(): Promise<InventoryItem[]> {
+  return cached("inventory_items:all", async () =>
+    (await fetchAllPages<InventoryItem>("inventory_items", ITEM_COLUMNS, ["name", "id"])).map(cleanItem),
+  );
+}
+
+/** Posted entries, oldest first, with only what the stock figures need. */
+const loadPostedEntries = () =>
+  cached("inventory_entries:posted", () =>
     fetchAllPages<StockEntry>(
       "inventory_entries",
       "item_id, direction, quantity, rate",
       ["entry_date", "created_at", "id"],
       (q) => q.eq("status", "posted"),
     ),
-  ]);
+  );
+
+/** Items (by name) with their current stock. */
+export async function loadStockItems(includeInactive = false): Promise<StockItem[]> {
+  const [items, entries] = await Promise.all([loadItems(), loadPostedEntries()]);
   const byItem = new Map<string, StockEntry[]>();
   for (const e of entries) {
     const list = byItem.get(e.item_id);
     if (list) list.push(e);
     else byItem.set(e.item_id, [e]);
   }
-  return items.map((raw) => {
-    const item = cleanItem(raw);
-    return { ...item, ...computeStock(item, byItem.get(item.id) ?? []) };
-  });
+  return items
+    .filter((item) => includeInactive || item.is_active)
+    .map((item) => ({ ...item, ...computeStock(item, byItem.get(item.id) ?? []) }));
 }

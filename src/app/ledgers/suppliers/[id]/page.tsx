@@ -11,15 +11,14 @@ import {
   dateLabel,
   fmtBal,
   ledgerTable,
-  periodFor,
   periodLabel,
   supplierAgeing,
   supplierBillStatus,
+  supplierEntries,
   supplierLedger,
   withBillStatusColumns,
   todayIso,
   type AgeingMode,
-  type Period,
 } from "@/lib/ledgers";
 import { Button, ButtonLink, Card, ErrorNote, PageHeader, Pill, SectionHeading, Spinner } from "@/components/ui";
 import {
@@ -29,6 +28,7 @@ import {
   PrintReport,
   ReportTableView,
   StatementPrint,
+  usePeriod,
   usePrintMode,
 } from "@/components/ledgers/LedgerUI";
 
@@ -37,31 +37,46 @@ type PrintMode = "ledger" | "statement" | "ageing";
 export default function SupplierLedgerPage() {
   const params = useParams<{ id: string }>();
   const { data, lookups: L, error, loading } = useLedgerData();
-  const [period, setPeriod] = useState<Period>(periodFor("this_fy"));
+  const [period, setPeriod] = usePeriod("this_fy");
   const { mode, print } = usePrintMode<PrintMode>("ledger");
   const [ageMode, setAgeMode] = useState<AgeingMode>("bill");
 
   const supplier = data?.suppliers.find((s) => s.id === params.id) ?? null;
 
-  const view = useMemo(() => {
+  /** What does not depend on the chosen dates. */
+  const source = useMemo(() => {
     if (!data || !L || !supplier) return null;
-    const ledger = supplierLedger(supplier, data.vouchers, L, period);
-    const foreign = supplier.currency !== "PKR";
     const asOf = todayIso();
+    return {
+      asOf,
+      entries: supplierEntries(supplier, data.vouchers, L),
+      billStatus: supplierBillStatus(supplier, data.vouchers, L, asOf),
+    };
+  }, [data, L, supplier]);
+
+  const ageing = useMemo(() => {
+    if (!data || !L || !supplier || !source) return null;
+    return ageingTable([supplierAgeing(supplier, data.vouchers, L, source.asOf, ageMode)], {
+      withSupplier: false,
+      mode: ageMode,
+    });
+  }, [data, L, supplier, source, ageMode]);
+
+  const ledgerView = useMemo(() => {
+    if (!supplier || !source) return null;
+    const ledger = supplierLedger(supplier, source.entries, period);
+    const foreign = supplier.currency !== "PKR";
     const table = ledgerTable(ledger, { pkrColumn: foreign });
     return {
       ledger,
       table,
       // Ledger view, print and Excel show each purchase bill's FIFO payment status as of today.
-      statusTable: withBillStatusColumns(table, ledger, supplierBillStatus(supplier, data.vouchers, L, asOf)),
-      asOf,
-      ageing: ageingTable([supplierAgeing(supplier, data.vouchers, L, asOf, ageMode)], {
-        withSupplier: false,
-        mode: ageMode,
-      }),
-      ageModeLabel: ageingModeLabel(ageMode),
+      statusTable: withBillStatusColumns(table, ledger, source.billStatus),
+      asOf: source.asOf,
     };
-  }, [data, L, supplier, period, ageMode]);
+  }, [supplier, source, period]);
+
+  const view = ledgerView && ageing ? { ...ledgerView, ageing, ageModeLabel: ageingModeLabel(ageMode) } : null;
 
   const pLabel = periodLabel(period);
 
@@ -189,7 +204,7 @@ export default function SupplierLedgerPage() {
         )}
       </div>
 
-      {supplier && view ? (
+      {mode && supplier && view ? (
         mode === "statement" ? (
           <StatementPrint
             supplierName={supplier.name}

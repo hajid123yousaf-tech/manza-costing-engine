@@ -84,8 +84,12 @@ export default function OrderPage() {
         return;
       }
       const [orderRes, itemRes] = await Promise.all([
-        supabase.from("orders").select("*").eq("id", id).single(),
-        supabase.from("order_items").select("*").eq("order_id", id).order("created_at", { ascending: true }),
+        supabase
+          .from("orders")
+          .select("order_no, customer_name, customer_contact, order_date, delivery_date, price_terms, status, notes")
+          .eq("id", id)
+          .single(),
+        supabase.from("order_items").select("id, product, size, quantity, unit_price_usd").eq("order_id", id).order("created_at", { ascending: true }),
       ]);
       const err = orderRes.error || itemRes.error;
       if (err) throw new Error(err.message);

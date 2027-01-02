@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { Printer } from "lucide-react";
+import { clearCache } from "@/lib/dataCache";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/lib/auth";
 import { fetchAllPages } from "@/lib/ledgersData";
@@ -61,6 +62,7 @@ export default function InventoryDocumentPage() {
       return;
     }
     const { error: lineErr } = await supabase.from("inventory_entries").update(change).eq("document_id", id).eq("status", "posted");
+    clearCache("inventory_entries");
     // If the lines failed, the Void button stays (see canVoid) so it can be finished.
     if (lineErr) setError(`The document is void, but its entries are not: ${lineErr.message}. Void it again to finish.`);
     else {

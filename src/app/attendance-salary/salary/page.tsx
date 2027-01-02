@@ -3,8 +3,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { EditOnly } from "@/lib/auth";
+import { fetchAllPages } from "@/lib/ledgersData";
 import { supabase } from "@/lib/supabase";
 import {
+  ATTENDANCE_DAY_COLUMNS,
+  EMPLOYEE_COLUMNS,
+  SALARY_LINE_COLUMNS,
   compactPrintFontSize,
   currentMonthInput,
   daysInMonth,
@@ -17,7 +21,9 @@ import {
   round2,
   sumSalaryLedgerRows,
   todayIso,
+  type AttendanceDay,
   type EditableSalaryFields,
+  type EmployeeRow,
   type SalaryLedgerRow,
 } from "@/lib/attendanceSalary";
 import { downloadSalaryLedgerExcel } from "@/lib/attendanceSalaryExcel";
@@ -25,9 +31,7 @@ import { formatMoney, formatNumber } from "@/lib/format";
 import {
   DEFAULT_COMPANY_POLICY,
   type AdvanceTransaction,
-  type AttendanceRecord,
   type CompanyPolicy,
-  type Employee,
   type SalaryLine,
   type SalaryPeriod,
 } from "@/lib/types";
@@ -43,6 +47,9 @@ import {
   cn,
 } from "@/components/ui";
 
+type Txn = Pick<AdvanceTransaction, "employee_id" | "type" | "amount">;
+type PeriodRow = Pick<SalaryPeriod, "id" | "status">;
+
 interface LineDraft extends EditableSalaryFields {
   employee_id: string;
   leave_days: number;
@@ -55,7 +62,7 @@ interface LineDraft extends EditableSalaryFields {
 const numOrZero = (v: string) => (v === "" ? 0 : Number(v));
 const editValue = (n: number) => (n === 0 ? "" : n);
 
-function toDraft(line: SalaryLine): LineDraft {
+function toDraft(line: Omit<SalaryLine, "id" | "period_id">): LineDraft {
   return {
     employee_id: line.employee_id,
     base_pay: Number(line.base_pay),
@@ -80,10 +87,10 @@ export default function SalaryPage() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
-  const [period, setPeriod] = useState<SalaryPeriod | null>(null);
-  const [employees, setEmployees] = useState<Record<string, Employee>>({});
+  const [period, setPeriod] = useState<PeriodRow | null>(null);
+  const [employees, setEmployees] = useState<Record<string, EmployeeRow>>({});
   const [lines, setLines] = useState<Record<string, LineDraft>>({});
-  const [transactions, setTransactions] = useState<AdvanceTransaction[]>([]);
+  const [transactions, setTransactions] = useState<Txn[]>([]);
   const [dirty, setDirty] = useState(false);
   const [confirmingFinalize, setConfirmingFinalize] = useState(false);
   const [policy, setPolicy] = useState<CompanyPolicy>(DEFAULT_COMPANY_POLICY);
@@ -116,24 +123,32 @@ export default function SalaryPage() {
     setConfirmingReopen(false);
 
     const { end: periodEnd } = monthRange(forPeriod);
-    const [empRes, periodRes, txnRes] = await Promise.all([
-      supabase.from("employees").select("*"),
-      supabase.from("salary_periods").select("*").eq("period_month", forPeriod).maybeSingle(),
-      supabase.from("advance_transactions").select("*").lte("date", periodEnd),
+    // The month's lines are found through their period, so nothing waits for the period's id.
+    // Pay feeds the saved figures, so employees are always read fresh here.
+    const [empRes, periodRes, lineRes, txns] = await Promise.all([
+      supabase.from("employees").select(EMPLOYEE_COLUMNS),
+      supabase.from("salary_periods").select("id, status").eq("period_month", forPeriod).maybeSingle(),
+      supabase
+        .from("salary_lines")
+        .select(`${SALARY_LINE_COLUMNS}, salary_periods!inner(period_month)`)
+        .eq("salary_periods.period_month", forPeriod),
+      fetchAllPages<Txn>("advance_transactions", "employee_id, type, amount", ["id"], (q) => q.lte("date", periodEnd)).catch(
+        (e: unknown) => (e instanceof Error && e.message) || "Failed to load.",
+      ),
     ]);
-    if (empRes.error || periodRes.error || txnRes.error) {
+    if (empRes.error || periodRes.error || typeof txns === "string") {
       setError(
-        empRes.error?.message || periodRes.error?.message || txnRes.error?.message || "Failed to load.",
+        empRes.error?.message || periodRes.error?.message || (typeof txns === "string" ? txns : "Failed to load."),
       );
       setLoading(false);
       return;
     }
-    const empMap: Record<string, Employee> = {};
-    for (const e of (empRes.data ?? []) as Employee[]) empMap[e.id] = e;
+    const empMap: Record<string, EmployeeRow> = {};
+    for (const e of (empRes.data ?? []) as EmployeeRow[]) empMap[e.id] = e;
     setEmployees(empMap);
-    setTransactions((txnRes.data ?? []) as AdvanceTransaction[]);
+    setTransactions(txns);
 
-    const periodRow = (periodRes.data ?? null) as SalaryPeriod | null;
+    const periodRow = (periodRes.data ?? null) as PeriodRow | null;
     setPeriod(periodRow);
 
     if (!periodRow) {
@@ -142,17 +157,13 @@ export default function SalaryPage() {
       return;
     }
 
-    const { data: lineRows, error: lineError } = await supabase
-      .from("salary_lines")
-      .select("*")
-      .eq("period_id", periodRow.id);
-    if (lineError) {
-      setError(lineError.message);
+    if (lineRes.error) {
+      setError(lineRes.error.message);
       setLoading(false);
       return;
     }
     const lineMap: Record<string, LineDraft> = {};
-    for (const l of (lineRows ?? []) as SalaryLine[]) lineMap[l.employee_id] = toDraft(l);
+    for (const l of (lineRes.data ?? []) as unknown as SalaryLine[]) lineMap[l.employee_id] = toDraft(l);
     setLines(lineMap);
     setLoading(false);
   }, []);
@@ -183,7 +194,7 @@ export default function SalaryPage() {
           const derived = recalcSalaryLine(editable, employee.pay_type === "monthly");
           return { line: { ...line, ...editable, ...derived }, employee };
         })
-        .filter((r): r is { line: LineDraft; employee: Employee } => !!r)
+        .filter((r): r is { line: LineDraft; employee: EmployeeRow } => !!r)
         .sort((a, b) => a.employee.employee_code - b.employee.employee_code),
     [lines, employees],
   );
@@ -326,14 +337,14 @@ export default function SalaryPage() {
       const { data, error } = await supabase
         .from("salary_periods")
         .insert({ period_month: periodDate, status: "draft" })
-        .select("*")
+        .select("id, status")
         .single();
       if (error) {
         setError(error.message);
         setBusy(false);
         return;
       }
-      periodRow = data as SalaryPeriod;
+      periodRow = data as PeriodRow;
       setPeriod(periodRow);
     } else if (periodRow.status === "finalized") {
       setBusy(false);
@@ -342,22 +353,21 @@ export default function SalaryPage() {
 
     const activeEmployees = Object.values(employees).filter((e) => e.is_active);
     const { start, end } = monthRange(periodDate);
-    const { data: recordRows, error: recError } = await supabase
-      .from("attendance_records")
-      .select("*")
-      .gte("date", start)
-      .lte("date", end)
-      .in(
-        "employee_id",
-        activeEmployees.map((e) => e.id),
-      );
-    if (recError) {
-      setError(recError.message);
+    const records = await fetchAllPages<AttendanceDay>("attendance_records", ATTENDANCE_DAY_COLUMNS, ["date", "id"], (q) =>
+      q
+        .gte("date", start)
+        .lte("date", end)
+        .in(
+          "employee_id",
+          activeEmployees.map((e) => e.id),
+        ),
+    ).catch((e: unknown) => (e instanceof Error && e.message) || "Failed to load.");
+    if (typeof records === "string") {
+      setError(records);
       setBusy(false);
       return;
     }
-    const records = (recordRows ?? []) as AttendanceRecord[];
-    const recordsByEmployee = new Map<string, AttendanceRecord[]>();
+    const recordsByEmployee = new Map<string, AttendanceDay[]>();
     for (const r of records) {
       const list = recordsByEmployee.get(r.employee_id) ?? [];
       list.push(r);

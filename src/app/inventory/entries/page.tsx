@@ -4,8 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { dateLabel, fmtAmt, num, periodFor, voidedText, type Period } from "@/lib/ledgers";
-import { fetchAllPages } from "@/lib/ledgersData";
-import { CATEGORIES, amountOf, qtyText, type Category, type Direction, type DocType, type InventoryItem, type InventoryStatus } from "@/lib/inventory";
+import { CATEGORIES, amountOf, loadItems, qtyText, type Category, type Direction, type DocType, type InventoryItem, type InventoryStatus } from "@/lib/inventory";
 import { DocumentRef, Pager } from "@/components/inventory/InventoryUI";
 import { PeriodFilter } from "@/components/ledgers/LedgerUI";
 import { Card, ErrorNote, PageHeader, Pill, Spinner, cn } from "@/components/ui";
@@ -59,7 +58,7 @@ export default function InventoryEntriesPage() {
   useEffect(() => {
     void (async () => {
       try {
-        setItems(await fetchAllPages<Pick<InventoryItem, "id" | "name" | "category">>("inventory_items", "id, name, category", ["name", "id"]));
+        setItems(await loadItems());
       } catch (e) {
         setError(e instanceof Error ? e.message : "Could not load the items.");
       }

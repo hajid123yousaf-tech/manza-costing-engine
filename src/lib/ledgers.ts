@@ -424,8 +424,8 @@ export function supplierEntries(s: LedgerSupplier, vouchers: LedgerVoucher[], L:
     });
 }
 
-export function supplierLedger(s: LedgerSupplier, vouchers: LedgerVoucher[], L: Lookups, p: Period): LedgerResult {
-  return buildLedger(supplierOpening(s), supplierEntries(s, vouchers, L), p);
+export function supplierLedger(s: LedgerSupplier, entries: LedgerEntry[], p: Period): LedgerResult {
+  return buildLedger(supplierOpening(s), entries, p);
 }
 
 /** Current (all-time) balance — supplier currency and PKR. Opening in a foreign currency uses today's rate. */
@@ -511,20 +511,22 @@ function buildBook(base: number, openingDate: string | null, entries: LedgerEntr
   };
 }
 
-export function cashBook(settings: LedgerSettings | null, vouchers: LedgerVoucher[], L: Lookups, p: Period): BookResult {
-  return buildBook(num(settings?.cash_opening_balance), settings?.cash_opening_date ?? null, cashEntries(vouchers, L), p);
+/** `entries` come from cashEntries. They do not depend on the period, so a page can keep them between filters. */
+export function cashBook(settings: LedgerSettings | null, entries: LedgerEntry[], p: Period): BookResult {
+  return buildBook(num(settings?.cash_opening_balance), settings?.cash_opening_date ?? null, entries, p);
 }
 
-export function bankBook(account: LedgerBankAccount, vouchers: LedgerVoucher[], L: Lookups, p: Period): BookResult {
-  return buildBook(num(account.opening_balance), account.opening_date, bankEntries(account, vouchers, L), p);
+/** `entries` come from bankEntries for the same account. */
+export function bankBook(account: LedgerBankAccount, entries: LedgerEntry[], p: Period): BookResult {
+  return buildBook(num(account.opening_balance), account.opening_date, entries, p);
 }
 
 export function cashBalance(settings: LedgerSettings | null, vouchers: LedgerVoucher[], L: Lookups): number {
-  return cashBook(settings, vouchers, L, periodFor("all")).closing;
+  return cashBook(settings, cashEntries(vouchers, L), periodFor("all")).closing;
 }
 
 export function bankBalance(account: LedgerBankAccount, vouchers: LedgerVoucher[], L: Lookups): number {
-  return bankBook(account, vouchers, L, periodFor("all")).closing;
+  return bankBook(account, bankEntries(account, vouchers, L), periodFor("all")).closing;
 }
 
 /* ---------- Expense ledger ---------- */

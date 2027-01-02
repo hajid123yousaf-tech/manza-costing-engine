@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useParams } from "next/navigation";
 import { AddOrEdit } from "@/lib/auth";
 import { useLedgerData } from "@/lib/ledgersData";
@@ -12,40 +12,46 @@ import {
   fmtAmt,
   inPeriod,
   ledgerTable,
-  periodFor,
   periodLabel,
   round2,
-  type Period,
   type ReportTable,
 } from "@/lib/ledgers";
 import { ButtonLink, Card, ErrorNote, PageHeader, Pill, SectionHeading, Spinner } from "@/components/ui";
-import { ExportButtons, PeriodFilter, PrintReport, ReportTableView } from "@/components/ledgers/LedgerUI";
+import { ExportButtons, PeriodFilter, PrintReport, ReportTableView, usePeriod, usePrintMode } from "@/components/ledgers/LedgerUI";
 
 /** One expense head's own ledger. Each row's pencil opens the voucher for editing. */
 export default function ExpenseCategoryLedgerPage() {
   const params = useParams<{ id: string }>();
   const { data, lookups: L, error, loading } = useLedgerData();
-  const [period, setPeriod] = useState<Period>(periodFor("this_fy"));
+  const [period, setPeriod] = usePeriod("this_fy");
+  const { mode: printing, print } = usePrintMode("report");
 
   const category = data?.categories.find((c) => c.id === params.id) ?? null;
 
+  /** This category's posted expenses. `debit` is the PKR amount. */
+  const entries = useMemo(
+    () => (data && L && category ? expenseEntries(data.vouchers, L, category.id) : null),
+    [data, L, category],
+  );
   const view = useMemo(() => {
-    if (!data || !L || !category) return null;
-    const ledger = buildLedger(0, expenseEntries(data.vouchers, L, category.id), period);
+    if (!category || !entries) return null;
+    const ledger = buildLedger(0, entries, period);
 
-    const inRange = data.vouchers.filter(
-      (v) => v.status === "posted" && v.voucher_type === "expense" && v.expense_category_id === category.id && inPeriod(v.voucher_date, period),
-    );
+    let count = 0;
+    let sum = 0;
     const byMonth = new Map<string, { count: number; amount: number }>();
-    for (const v of inRange) {
-      const m = v.voucher_date.slice(0, 7);
+    for (const e of entries) {
+      if (!inPeriod(e.date, period)) continue;
+      count += 1;
+      sum += e.debit;
+      const m = e.date.slice(0, 7);
       const cur = byMonth.get(m) ?? { count: 0, amount: 0 };
       cur.count += 1;
-      cur.amount += v.amount_pkr;
+      cur.amount += e.debit;
       byMonth.set(m, cur);
     }
     const months = [...byMonth.keys()].sort();
-    const total = round2(inRange.reduce((s, v) => s + v.amount_pkr, 0));
+    const total = round2(sum);
     const monthly: ReportTable = {
       title: "Monthly totals (PKR)",
       headers: ["Month", "Vouchers", "Amount (PKR)"],
@@ -53,11 +59,11 @@ export default function ExpenseCategoryLedgerPage() {
       widths: [18, 10, 18],
       rows: [
         ...months.map((m) => ({ cells: [monthLabel(`${m}-01`), String(byMonth.get(m)!.count), round2(byMonth.get(m)!.amount)] })),
-        ...(months.length ? [{ cells: ["Total", String(inRange.length), total], kind: "total" as const }] : []),
+        ...(months.length ? [{ cells: ["Total", String(count), total], kind: "total" as const }] : []),
       ],
     };
-    return { ledger, table: ledgerTable(ledger, { title: `Expense ledger — ${category.name}` }), monthly, total, count: inRange.length };
-  }, [data, L, category, period]);
+    return { ledger, table: ledgerTable(ledger, { title: `Expense ledger — ${category.name}` }), monthly, total, count };
+  }, [category, entries, period]);
 
   const pLabel = periodLabel(period);
 
@@ -98,7 +104,7 @@ export default function ExpenseCategoryLedgerPage() {
               description={`${pLabel} · Use the pencil on a row to edit that voucher.`}
               action={
                 <ExportButtons
-                  onPrint={() => window.print()}
+                  onPrint={() => print()}
                   onExcel={() =>
                     downloadReportExcel(`Expense ledger ${category.name} ${pLabel}`, [
                       { name: "Ledger", subtitles: [`Expense ledger — ${category.name}`, `${pLabel} · Amounts in PKR`], tables: [view.table] },
@@ -117,7 +123,7 @@ export default function ExpenseCategoryLedgerPage() {
           </>
         )}
       </div>
-      {category && view ? (
+      {printing && category && view ? (
         <PrintReport title={`Expense ledger — ${category.name}`} subtitles={[pLabel, "Amounts in PKR"]} tables={[view.table, view.monthly]} />
       ) : null}
     </>
