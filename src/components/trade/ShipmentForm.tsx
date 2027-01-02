@@ -6,6 +6,7 @@ import { Copy, Plus, X } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { loadExchangeRates, rowsOf, type RateRow } from "@/lib/dataCache";
 import { supabase } from "@/lib/supabase";
+import { useFormDraft } from "@/lib/useFormDraft";
 import { dateLabel, fmtAmt, num } from "@/lib/ledgers";
 import { loadItemNames, qtyText, subTypeLabel, type NamedItem } from "@/lib/inventory";
 import type { Order, OrderItem } from "@/lib/orders";
@@ -39,6 +40,7 @@ import {
   type TransportMode,
 } from "@/lib/trade";
 import { Dialog, SearchSelect } from "@/components/inventory/InventoryUI";
+import { DraftBanner } from "@/components/DraftBanner";
 import { NewItemDialog } from "@/components/trade/NewItemDialog";
 import { PartyDialog, Problem, money } from "@/components/trade/TradeUI";
 import { Button, Card, ErrorNote, Field, SectionHeading, Spinner, cn } from "@/components/ui";
@@ -266,7 +268,7 @@ export function ShipmentForm(props: FormProps) {
 /* ---------- Unsaved changes ---------- */
 
 /** Warns before the tab is closed or a link is followed while something is not saved. */
-function useLeaveWarning(dirty: boolean) {
+function useLeaveWarning(dirty: boolean, onLeave: () => void) {
   const router = useRouter();
   const [leaveTo, setLeaveTo] = useState<string | null>(null);
 
@@ -291,7 +293,11 @@ function useLeaveWarning(dirty: boolean) {
   }, [dirty]);
 
   return {
-    leave: (href: string) => (dirty ? setLeaveTo(href) : router.push(href)),
+    leave: (href: string) => {
+      if (dirty) return setLeaveTo(href);
+      onLeave();
+      router.push(href);
+    },
     dialog: leaveTo ? (
       <Dialog title="Unsaved changes" onClose={() => setLeaveTo(null)}>
         <p className="text-[0.9rem] text-ink">Your changes are not saved. Leave this page without saving?</p>
@@ -299,7 +305,13 @@ function useLeaveWarning(dirty: boolean) {
           <Button variant="ghost" onClick={() => setLeaveTo(null)}>
             Stay
           </Button>
-          <Button variant="danger" onClick={() => router.push(leaveTo)}>
+          <Button
+            variant="danger"
+            onClick={() => {
+              onLeave();
+              router.push(leaveTo);
+            }}
+          >
             Leave without saving
           </Button>
         </div>
@@ -353,7 +365,24 @@ function FormBody({
   const [orderNote, setOrderNote] = useState<string | null>(null);
 
   const dirty = useMemo(() => differs(form, start.form) || differs(lines, start.lines), [form, lines, start]);
-  const { leave, dialog: leaveDialog } = useLeaveWarning(dirty);
+  const draft = useFormDraft(
+    copyFrom ? `shipment-copy:${copyFrom.shipment.id}` : `shipment-${direction}`,
+    { form, lines, terms },
+    (v) => {
+      setForm(v.form);
+      setTerms(v.terms);
+      if (locked) return;
+      setLines(v.lines);
+      setNextKey((n) => Math.max(n, ...v.lines.map((l) => l.key + 1)));
+    },
+    { id: existing?.shipment.id },
+  );
+  const { leave, dialog: leaveDialog } = useLeaveWarning(dirty, draft.clear);
+
+  function finish(id: string, changed: boolean) {
+    draft.clear();
+    onSaved(id, changed);
+  }
 
   const set = (patch: Partial<FormState>) => setForm((f) => ({ ...f, ...patch }));
   const patchLine = (key: number, patch: Partial<Line>) => setLines((list) => list.map((l) => (l.key === key ? { ...l, ...patch } : l)));
@@ -475,7 +504,7 @@ function FormBody({
     );
     const { id, shipment_no } = saved[0];
     const { error: lineErr } = await supabase.from("trade_shipment_lines").insert(filled.map((l, i) => ({ ...toLineRow(l, i), shipment_id: id })));
-    if (!lineErr) return onSaved(id, true);
+    if (!lineErr) return finish(id, true);
     // A shipment must not stay posted without its lines. Users who may only add cannot void it.
     const { data } = await supabase.from("trade_shipments").update({ status: "void", void_reason: "Save failed" }).eq("id", id).select("id");
     setError(
@@ -496,7 +525,7 @@ function FormBody({
     const changed = rows.filter((r) => r.id && differs(r.row, savedRows.get(r.id))).map((r) => ({ ...r.row, id: r.id, shipment_id: shipment.id }));
     const removed = start.lines.flatMap((l) => (l.id && !filled.some((x) => x.id === l.id) ? [l.id] : []));
     const headerChanged = Object.keys(patch).length > 0;
-    if (!headerChanged && added.length + changed.length + removed.length === 0) return onSaved(shipment.id, false);
+    if (!headerChanged && added.length + changed.length + removed.length === 0) return finish(shipment.id, false);
 
     // Also makes sure nobody voided it in the meantime.
     const query = headerChanged
@@ -512,11 +541,12 @@ function FormBody({
       if (removed.length > 0) await rowsOf(table().delete().in("id", removed).select("id"));
     } catch (e) {
       clearShipments();
+      draft.clear();
       onPartlySaved?.(`Not everything was saved: ${errorText(e, "unknown problem")} The form now shows what is saved. Check it and save again.`);
       return;
     }
     clearShipments();
-    onSaved(shipment.id, true);
+    finish(shipment.id, true);
   }
 
   async function save() {
@@ -563,6 +593,7 @@ function FormBody({
 
   return (
     <>
+      <DraftBanner draft={draft} />
       {refs.warning ? <ErrorNote message={refs.warning} /> : null}
       <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[8.5rem_minmax(0,1fr)_13rem]">
         <nav className="flex flex-wrap gap-1 lg:sticky lg:top-4 lg:flex-col" aria-label="Form sections">

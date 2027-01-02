@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { EditOnly } from "@/lib/auth";
+import { EditOnly, useAuth } from "@/lib/auth";
 import {
   clearCache,
   loadActiveProducts,
@@ -25,6 +25,8 @@ import { downloadSheetExcel } from "@/lib/excel";
 import { buildLedger, type LedgerLayout } from "@/lib/ledger";
 import { duplicateSheet } from "@/lib/duplicateSheet";
 import { formatMoney, formatNumber, serial } from "@/lib/format";
+import { useFormDraft } from "@/lib/useFormDraft";
+import { DraftBanner } from "@/components/DraftBanner";
 import { PrintLedger } from "@/components/PrintLedger";
 import { ExchangeRatesPanel } from "@/components/ExchangeRatesPanel";
 import {
@@ -211,6 +213,8 @@ export default function CostSheetEditorPage() {
     emptyConsumption(),
   );
   const [items, setItems] = useState<ItemRow[]>([]);
+  /** Made once: their ids are random, and loading again must not look like a change. */
+  const [starterItems] = useState(defaultNewSheetItems);
 
   const load = useCallback(async () => {
     const sheetQueries = isNew
@@ -278,7 +282,7 @@ export default function CostSheetEditorPage() {
       setFabricUnit({ imported: "meter", local: "meter" });
       setFabric([]);
       setFabricConsumption(emptyConsumption());
-      setItems(defaultNewSheetItems());
+      setItems(starterItems);
       setLoading(false);
       return;
     }
@@ -336,13 +340,31 @@ export default function CostSheetEditorPage() {
     );
 
     setLoading(false);
-  }, [isNew, routeId]);
+  }, [isNew, routeId, starterItems]);
 
   useEffect(() => {
     void (async () => {
       await load();
     })();
   }, [load]);
+
+  const { can } = useAuth();
+  const draft = useFormDraft(
+    "cost-sheet",
+    { title, customerName, orderRef, displayCurrency, notes, fabricUnit, fabric, fabricConsumption, items },
+    (v) => {
+      setTitle(v.title);
+      setCustomerName(v.customerName);
+      setOrderRef(v.orderRef);
+      setDisplayCurrency(v.displayCurrency);
+      setNotes(v.notes);
+      setFabricUnit(v.fabricUnit);
+      setFabric(v.fabric);
+      setFabricConsumption(v.fabricConsumption);
+      setItems(v.items);
+    },
+    { id: isNew ? null : routeId, active: !loading && (isNew || serialNumber !== null) && can("costing", "edit") },
+  );
 
   /**
    * Re-fetches just the exchange rates used for currency conversion, without
@@ -839,6 +861,7 @@ export default function CostSheetEditorPage() {
           throw childError;
         }
 
+        draft.clear();
         router.replace(`/costing-hub/sheets/${data.id}`);
         return;
       }
@@ -854,6 +877,7 @@ export default function CostSheetEditorPage() {
         nextStatus === "archived" ? "Cost sheet archived." : "Changes saved.",
       );
       await load();
+      draft.clear();
     } catch (e) {
       setError(
         describeSaveError(e, isNew ? "Creating cost sheet" : "Saving cost sheet"),
@@ -874,6 +898,7 @@ export default function CostSheetEditorPage() {
         .delete()
         .eq("id", routeId);
       if (error) throw error;
+      draft.clear();
       router.push("/costing-hub/sheets");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Delete failed.");
@@ -1025,6 +1050,8 @@ export default function CostSheetEditorPage() {
 
       {error ? <ErrorNote message={error} /> : null}
       {notice ? <SuccessNote message={notice} /> : null}
+
+      <DraftBanner draft={draft} />
 
       {/* Header fields */}
       <Card className="mb-8 p-6 print-card">

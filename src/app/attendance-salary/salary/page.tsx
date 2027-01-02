@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { EditOnly } from "@/lib/auth";
+import { EditOnly, useAuth } from "@/lib/auth";
 import { fetchAllPages } from "@/lib/ledgersData";
 import { supabase } from "@/lib/supabase";
 import {
@@ -36,6 +36,8 @@ import {
   type SalaryLine,
   type SalaryPeriod,
 } from "@/lib/types";
+import { useFormDraft } from "@/lib/useFormDraft";
+import { DraftBanner } from "@/components/DraftBanner";
 import {
   Button,
   ButtonLink,
@@ -114,6 +116,17 @@ export default function SalaryPage() {
 
   const periodDate = monthInputToPeriod(monthInput);
   const finalized = period?.status === "finalized";
+
+  const { can } = useAuth();
+  const draft = useFormDraft(
+    "salary",
+    lines,
+    (v) => {
+      setLines(v);
+      setDirty(true);
+    },
+    { id: monthInput, active: !loading && !!period && !finalized && can("salary", "edit") },
+  );
 
   const load = useCallback(async (forPeriod: string) => {
     setLoading(true);
@@ -399,6 +412,7 @@ export default function SalaryPage() {
       return;
     }
     setSuccess(`Generated salary for ${generated.length} employee${generated.length === 1 ? "" : "s"}.`);
+    draft.clear();
     await load(periodDate);
   }
 
@@ -417,6 +431,7 @@ export default function SalaryPage() {
     }
     setSuccess("Changes saved.");
     setDirty(false);
+    draft.clear();
     await load(periodDate);
   }
 
@@ -468,6 +483,7 @@ export default function SalaryPage() {
       return;
     }
     setSuccess(`Salary for ${monthLabel(periodDate)} finalized.`);
+    draft.clear();
     await load(periodDate);
   }
 
@@ -564,6 +580,7 @@ export default function SalaryPage() {
         </Card>
       ) : (
         <>
+          <DraftBanner draft={draft} />
           <div className="mb-4 flex flex-wrap items-center justify-end gap-2">
             {rows.length > 0 ? (
               dirty ? (

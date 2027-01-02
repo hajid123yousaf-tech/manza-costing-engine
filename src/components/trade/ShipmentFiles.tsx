@@ -8,6 +8,8 @@ import { supabase } from "@/lib/supabase";
 import { formatDate } from "@/lib/format";
 import { dateLabel, num } from "@/lib/ledgers";
 import { FILE_TYPES, clearShipments, errorText, isDate, type FileType, type LoadedShipment, type TradeFile } from "@/lib/trade";
+import { useFormDraft } from "@/lib/useFormDraft";
+import { DraftBanner } from "@/components/DraftBanner";
 import { Dialog } from "@/components/inventory/InventoryUI";
 import { ConfirmDialog } from "@/components/trade/TradeUI";
 import { Button, ErrorNote, Field } from "@/components/ui";
@@ -186,6 +188,13 @@ function UploadDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
+  // The chosen file itself cannot be kept.
+  const draft = useFormDraft(`upload:${shipmentId}:${type}`, form, setForm);
+
+  function close() {
+    draft.clear();
+    onClose();
+  }
 
   async function save() {
     if (!file) return setError("Choose a file.");
@@ -217,11 +226,13 @@ function UploadDialog({
       setBusy(false);
       return setError(`The file was not saved: ${errorText(e, "unknown problem")}`);
     }
+    draft.clear();
     await onUploaded();
   }
 
   return (
-    <Dialog title="Upload document" onClose={onClose}>
+    <Dialog title="Upload document" onClose={close}>
+      <DraftBanner draft={draft} />
       {error ? <ErrorNote message={error} /> : null}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div className="sm:col-span-2">
@@ -262,7 +273,7 @@ function UploadDialog({
         </div>
       </div>
       <div className="mt-5 flex justify-end gap-2">
-        <Button variant="ghost" disabled={busy} onClick={onClose}>
+        <Button variant="ghost" disabled={busy} onClick={close}>
           Cancel
         </Button>
         <Button variant="primary" disabled={busy} onClick={() => void save()}>

@@ -19,6 +19,8 @@ import {
   type PaymentInfo,
   type TradeParty,
 } from "@/lib/trade";
+import { useFormDraft } from "@/lib/useFormDraft";
+import { DraftBanner } from "@/components/DraftBanner";
 import { Dialog } from "@/components/inventory/InventoryUI";
 import { Button, ErrorNote, Field, cn } from "@/components/ui";
 
@@ -174,6 +176,12 @@ export function PartyDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
+  const draft = useFormDraft("party", form, setForm, { id: party?.id });
+
+  function close() {
+    draft.clear();
+    onClose();
+  }
 
   async function save() {
     if (!form.name.trim()) return setError("Enter the party name.");
@@ -193,6 +201,7 @@ export function PartyDialog({
       );
       clearParties();
       if (!saved[0]) throw new Error("The party could not be changed");
+      draft.clear();
       onSaved(saved[0]);
     } catch (e) {
       setBusy(false);
@@ -208,7 +217,8 @@ export function PartyDialog({
   const terms = PAYMENT_TERMS.map((t) => t.label);
 
   return (
-    <Dialog title={party ? "Edit party" : "New party"} onClose={onClose}>
+    <Dialog title={party ? "Edit party" : "New party"} onClose={close}>
+      <DraftBanner draft={draft} />
       {error ? <ErrorNote message={error} /> : null}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div className="sm:col-span-2">{input("name", "Name")}</div>
@@ -254,7 +264,7 @@ export function PartyDialog({
         </div>
       </div>
       <div className="mt-5 flex justify-end gap-2">
-        <Button variant="ghost" disabled={busy} onClick={onClose}>
+        <Button variant="ghost" disabled={busy} onClick={close}>
           Cancel
         </Button>
         <Button variant="primary" disabled={busy} onClick={() => void save()}>

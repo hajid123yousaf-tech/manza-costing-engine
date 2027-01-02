@@ -9,6 +9,8 @@ import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/lib/auth";
 import { computeSizeCost, rateForCurrency, sumRates, type CalcItem, type FabricCategoryCost } from "@/lib/costing";
 import type { FabricType } from "@/lib/types";
+import { useFormDraft } from "@/lib/useFormDraft";
+import { DraftBanner } from "@/components/DraftBanner";
 import { Button, ButtonLink, Card, ErrorNote, Field, Spinner } from "@/components/ui";
 import {
   ORIGIN_PORT,
@@ -181,6 +183,32 @@ export default function QuotationPage() {
     setProducts((list) => (list ?? []).map((p) => (p.sheetId === sheetId ? { ...p, ...patch } : p)));
   }
 
+  // Prices from the sheets are not kept: a restored draft shows the current ones.
+  const draft = useFormDraft(
+    `sheet-quotation:${id}`,
+    { customer, term, port, fabricText, priceText, products: (products ?? []).map(({ sheetId, freight, insurance }) => ({ sheetId, freight, insurance })) },
+    async (v) => {
+      if (!usdRate) return;
+      setAdding(true);
+      setError(null);
+      const loaded = await Promise.allSettled(
+        v.products.map(async ({ sheetId, freight, insurance }) => {
+          const product = (products ?? []).find((p) => p.sheetId === sheetId) ?? (await loadSheetQuote(sheetId))(usdRate);
+          return { ...product, freight, insurance };
+        }),
+      );
+      setProducts(loaded.flatMap((r) => (r.status === "fulfilled" ? [r.value] : [])));
+      setCustomer(v.customer);
+      setTerm(v.term);
+      setPort(v.port);
+      setFabricText(v.fabricText);
+      setPriceText(v.priceText);
+      if (loaded.some((r) => r.status === "rejected")) setError("A cost sheet of the draft could not be loaded.");
+      setAdding(false);
+    },
+    { active: !!products && can("costing", "edit") },
+  );
+
   if (!allowed) return null;
 
   const usesFreight = term !== "FOB";
@@ -215,6 +243,7 @@ export default function QuotationPage() {
 
       {products ? (
         <Card className="mb-5 p-5 print:hidden">
+          <DraftBanner draft={draft} />
           <div className="mb-4 flex flex-wrap items-end gap-4">
             <div className="w-[9rem]">
               <Field label="Price terms">

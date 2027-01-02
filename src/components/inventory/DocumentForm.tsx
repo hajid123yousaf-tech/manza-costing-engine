@@ -26,6 +26,8 @@ import {
   type NamedItem,
   type Stock,
 } from "@/lib/inventory";
+import { useFormDraft } from "@/lib/useFormDraft";
+import { DraftBanner } from "@/components/DraftBanner";
 import { SearchSelect, VoidDialog, itemOption } from "@/components/inventory/InventoryUI";
 import { Button, Card, ErrorNote, Field, Pill, SectionHeading, Spinner, cn } from "@/components/ui";
 
@@ -154,6 +156,22 @@ export function DocumentForm({
     })();
   }, [showStock, existing]);
 
+  const draft = useFormDraft(
+    `document-${kind}`,
+    { form, lines, removed },
+    (v) => {
+      setForm(v.form);
+      setLines(v.lines);
+      setRemoved(v.removed);
+      setNextKey((n) => Math.max(n, ...v.lines.map((l) => l.key + 1)));
+    },
+    { id: doc?.id, active: !!items },
+  );
+  function finish(id: string, changed: boolean) {
+    draft.clear();
+    onSaved(id, changed);
+  }
+
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
   const patchLine = (key: number, patch: Partial<Line>) => setLines((list) => list.map((l) => (l.key === key ? { ...l, ...patch } : l)));
 
@@ -250,7 +268,7 @@ export function DocumentForm({
     if (docErr) return setError(docErr.message);
     const id = data.id as string;
     const { error: lineErr } = await supabase.from("inventory_entries").insert(newRows(id, lines, shared(h)));
-    if (!lineErr) return onSaved(id, true);
+    if (!lineErr) return finish(id, true);
     setError(
       (await voidFailedDocument(id))
         ? `Not saved: ${lineErr.message}. The empty document was voided.`
@@ -288,7 +306,7 @@ export function DocumentForm({
       const patch = l.saved ? lineChanges(l, l.saved, common) : {};
       return l.saved && Object.keys(patch).length > 0 ? [{ id: l.saved.id, patch }] : [];
     });
-    if (!headerChanged && added.length + changed.length + removed.length === 0) return onSaved(old.id, false);
+    if (!headerChanged && added.length + changed.length + removed.length === 0) return finish(old.id, false);
 
     const updated_at = new Date().toISOString();
     try {
@@ -316,7 +334,8 @@ export function DocumentForm({
       ...removed.map((r) => changeLine(r.id, { status: "void", void_reason: r.reason })),
     ]);
     const failed = results.find((r) => r.status === "rejected");
-    if (!failed) return onSaved(old.id, true);
+    if (!failed) return finish(old.id, true);
+    draft.clear();
     onPartlySaved?.(`Not everything was saved: ${messageOf(failed.reason)} The form now shows what is saved. Check it and save again.`);
   }
 
@@ -340,6 +359,7 @@ export function DocumentForm({
   const total = round2(lines.reduce((s, l) => s + amountOf(l.quantity, l.rate), 0));
   return (
     <>
+      <DraftBanner draft={draft} />
       <Card className="mb-6 p-6">
         <SectionHeading title="Header" />
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -520,7 +540,14 @@ export function DocumentForm({
       {tried && invalid ? <ErrorNote message="Not saved yet. Correct the fields marked above." /> : null}
       {error ? <ErrorNote message={error} /> : null}
       <div className="flex justify-end gap-2">
-        <Button variant="ghost" disabled={busy} onClick={onCancel}>
+        <Button
+          variant="ghost"
+          disabled={busy}
+          onClick={() => {
+            draft.clear();
+            onCancel();
+          }}
+        >
           Cancel
         </Button>
         <Button variant="primary" disabled={busy} onClick={() => void save()}>

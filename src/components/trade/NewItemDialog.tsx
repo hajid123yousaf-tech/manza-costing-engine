@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { CATEGORIES, SUB_TYPES, categoryLabel, clearInventoryCaches, type Category, type NamedItem } from "@/lib/inventory";
+import { useFormDraft } from "@/lib/useFormDraft";
+import { DraftBanner } from "@/components/DraftBanner";
 import { Dialog } from "@/components/inventory/InventoryUI";
 import { Button, ErrorNote, Field } from "@/components/ui";
 
@@ -12,6 +14,12 @@ export function NewItemDialog({ onSaved, onClose }: { onSaved: (item: NamedItem)
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
+  const draft = useFormDraft("shipment-item", form, setForm);
+
+  function close() {
+    draft.clear();
+    onClose();
+  }
   const types = SUB_TYPES[form.category];
 
   async function save() {
@@ -27,13 +35,17 @@ export function NewItemDialog({ onSaved, onClose }: { onSaved: (item: NamedItem)
       .select("id, name, unit, category, sub_type")
       .single();
     clearInventoryCaches();
-    if (!err) return onSaved(data as NamedItem);
+    if (!err) {
+      draft.clear();
+      return onSaved(data as NamedItem);
+    }
     setBusy(false);
     setError(err.code === "23505" ? `"${name}" already exists in ${categoryLabel(form.category)}.` : err.message);
   }
 
   return (
-    <Dialog title="New inventory item" onClose={onClose}>
+    <Dialog title="New inventory item" onClose={close}>
+      <DraftBanner draft={draft} />
       {error ? <ErrorNote message={error} /> : null}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div className="sm:col-span-2">
@@ -65,7 +77,7 @@ export function NewItemDialog({ onSaved, onClose }: { onSaved: (item: NamedItem)
         </Field>
       </div>
       <div className="mt-5 flex justify-end gap-2">
-        <Button variant="ghost" disabled={busy} onClick={onClose}>
+        <Button variant="ghost" disabled={busy} onClick={close}>
           Cancel
         </Button>
         <Button variant="primary" disabled={busy} onClick={() => void save()}>

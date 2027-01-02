@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { EditOnly } from "@/lib/auth";
+import { EditOnly, useAuth } from "@/lib/auth";
 import { clearCache } from "@/lib/dataCache";
 import { supabase } from "@/lib/supabase";
 import { EMPLOYEE_COLUMNS, fetchCompanyPolicy, formatTime12, fromTimeInputValue, toTimeInputValue, type EmployeeRow } from "@/lib/attendanceSalary";
@@ -13,6 +13,8 @@ import {
   type PayType,
   type StaffCategory,
 } from "@/lib/types";
+import { useFormDraft } from "@/lib/useFormDraft";
+import { DraftBanner } from "@/components/DraftBanner";
 import {
   Button,
   Card,
@@ -72,6 +74,11 @@ export default function EmployeesPage() {
   const [newEmp, setNewEmp] = useState<NewEmployee>(blankNewEmployee());
   const [adding, setAdding] = useState(false);
 
+  const { can } = useAuth();
+  const canEdit = can("salary", "edit");
+  const draft = useFormDraft("employee", newEmp, setNewEmp, { active: canEdit });
+  const editsDraft = useFormDraft("employee-edits", edits, setEdits, { active: canEdit && !loading });
+
   const load = useCallback(async () => {
     const { data, error } = await supabase
       .from("employees")
@@ -79,7 +86,6 @@ export default function EmployeesPage() {
       .order("employee_code", { ascending: true });
     setError(error ? error.message : null);
     setEmployees((data ?? []) as EmployeeRow[]);
-    setEdits({});
     setLoading(false);
   }, []);
 
@@ -96,11 +102,10 @@ export default function EmployeesPage() {
     })();
   }, []);
 
-  /** Shows a saved row without loading the whole list again. */
+  /** Shows a saved row without loading the whole list again. Unsaved changes to other rows stay. */
   function applySaved(saved: EmployeeRow) {
     clearCache("employees");
     setEmployees((list) => list.map((x) => (x.id === saved.id ? saved : x)));
-    setEdits({});
   }
 
   const visible = employees.filter((e) => showInactive || e.is_active);
@@ -151,7 +156,10 @@ export default function EmployeesPage() {
       .single();
     setSavingId(null);
     if (error) setError(error.message);
-    else applySaved(data as EmployeeRow);
+    else {
+      applySaved(data as EmployeeRow);
+      setEdits((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => id !== e.id)));
+    }
   }
 
   async function toggleActive(e: EmployeeRow) {
@@ -198,6 +206,7 @@ export default function EmployeesPage() {
       return;
     }
     setNewEmp(blankNewEmployee());
+    draft.clear();
     setShowAdd(false);
     await load();
   }
@@ -227,6 +236,7 @@ export default function EmployeesPage() {
 
       {showAdd ? (
         <Card className="mb-6 p-6">
+          <DraftBanner draft={draft} />
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             <Field label="Name">
               <input
@@ -390,6 +400,7 @@ export default function EmployeesPage() {
         </Card>
       ) : null}
 
+      <DraftBanner draft={editsDraft} />
       {loading ? (
         <Spinner label="Loading employees…" />
       ) : (

@@ -7,6 +7,8 @@ import { supabase } from "@/lib/supabase";
 import { clearCache } from "@/lib/dataCache";
 import { useLedgerData } from "@/lib/ledgersData";
 import { dateLabel, fmtAmt, type LedgerBankAccount, type LedgerExpenseCategory } from "@/lib/ledgers";
+import { useFormDraft } from "@/lib/useFormDraft";
+import { DraftBanner } from "@/components/DraftBanner";
 import {
   Button,
   Card,
@@ -46,6 +48,13 @@ export default function LedgerSettingsPage() {
 
   const [bank, setBank] = useState<BankForm | null>(null);
   const [savingBank, setSavingBank] = useState(false);
+
+  const draft = useFormDraft("bank-account", bank, setBank, { id: bank?.id, active: !!bank });
+
+  function closeBank() {
+    draft.clear();
+    setBank(null);
+  }
 
   const [newCat, setNewCat] = useState("");
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
@@ -100,7 +109,7 @@ export default function LedgerSettingsPage() {
       return;
     }
     done(bank.id ? `${payload.name} updated.` : `${payload.name} added.`);
-    setBank(null);
+    closeBank();
     await reload();
   }
 
@@ -259,11 +268,12 @@ export default function LedgerSettingsPage() {
                 <SectionHeading
                   title={bank.id ? `Edit ${bank.name || "account"}` : "New bank account"}
                   action={
-                    <Button variant="ghost" className="px-2.5" onClick={() => setBank(null)} title="Close">
+                    <Button variant="ghost" className="px-2.5" onClick={closeBank} title="Close">
                       <X size={18} />
                     </Button>
                   }
                 />
+                <DraftBanner draft={draft} />
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                   <Field label="Account name" hint="Short name shown in vouchers, e.g. MCB Current">
                     <input className="field" value={bank.name} onChange={(e) => setB({ name: e.target.value })} />
@@ -303,7 +313,7 @@ export default function LedgerSettingsPage() {
                   </Field>
                 </div>
                 <div className="mt-5 flex justify-end gap-2">
-                  <Button variant="ghost" onClick={() => setBank(null)}>
+                  <Button variant="ghost" onClick={closeBank}>
                     Cancel
                   </Button>
                   <Button variant="primary" disabled={savingBank} onClick={saveBank}>

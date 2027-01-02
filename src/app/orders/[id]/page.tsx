@@ -8,6 +8,8 @@ import { EditOnly, useAuth } from "@/lib/auth";
 import { todayIso } from "@/lib/attendanceSalary";
 import { formatMoney } from "@/lib/format";
 import { ORDER_STATUSES, orderTotal, type Order, type OrderItem, type OrderStatus } from "@/lib/orders";
+import { useFormDraft } from "@/lib/useFormDraft";
+import { DraftBanner } from "@/components/DraftBanner";
 import { Button, ButtonLink, Card, ErrorNote, Field, PageHeader, SectionHeading, Spinner, SuccessNote } from "@/components/ui";
 
 const PRICE_TERMS = ["FOB", "CNF", "CIF"];
@@ -128,6 +130,17 @@ export default function OrderPage() {
     })();
   }, [load, allowed]);
 
+  const draft = useFormDraft(
+    "order",
+    // The status of a saved order is stored at once, so it is not part of the draft.
+    { form: form && (isNew ? form : { ...form, status: undefined }), items },
+    (v) => {
+      setForm((f) => (f && v.form ? { ...v.form, status: v.form.status ?? f.status } : f));
+      setItems(v.items);
+    },
+    { id: isNew ? null : id, active: !!form && can("orders", "edit") },
+  );
+
   if (!allowed) return null;
 
   const set = (patch: Partial<OrderForm>) => setForm((f) => (f ? { ...f, ...patch } : f));
@@ -210,9 +223,11 @@ export default function OrderPage() {
         throw e;
       }
       if (isNew) {
+        draft.clear();
         router.replace(`/orders/${orderId}`);
       } else {
         await load();
+        draft.clear();
         setNotice("Order saved.");
       }
     } catch (e) {
@@ -249,6 +264,7 @@ export default function OrderPage() {
       setError(error.message);
       return;
     }
+    draft.clear();
     router.push("/orders");
   }
 
@@ -267,6 +283,7 @@ export default function OrderPage() {
         error ? null : <Spinner label="Loading order…" />
       ) : (
         <>
+          <DraftBanner draft={draft} />
           <Card className="mb-6 p-6">
             <SectionHeading title="Order details" />
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">

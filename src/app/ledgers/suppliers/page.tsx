@@ -33,6 +33,8 @@ import {
   cn,
 } from "@/components/ui";
 import { AgeFromToggle, ExportButtons, PrintReport, ReportTableView } from "@/components/ledgers/LedgerUI";
+import { useFormDraft } from "@/lib/useFormDraft";
+import { DraftBanner } from "@/components/DraftBanner";
 import { usePagedRows } from "@/components/usePagedRows";
 
 interface SupplierForm {
@@ -92,6 +94,13 @@ export default function SuppliersPage() {
   const [showInactive, setShowInactive] = useState(false);
   const [search, setSearch] = useState("");
   const [ageMode, setAgeMode] = useState<AgeingMode>("bill");
+
+  const draft = useFormDraft("supplier", form, setForm, { id: form?.id, active: !!form });
+
+  function closeForm() {
+    draft.clear();
+    setForm(null);
+  }
 
   const rows = useMemo(() => {
     if (!data || !L) return [];
@@ -159,7 +168,7 @@ export default function SuppliersPage() {
       return;
     }
     setNotice(form.id ? `${payload.name} updated.` : `${payload.name} added.`);
-    setForm(null);
+    closeForm();
     await reload();
   }
 
@@ -202,11 +211,12 @@ export default function SuppliersPage() {
                 <SectionHeading
                   title={form.id ? `Edit ${form.name || "supplier"}` : "New supplier"}
                   action={
-                    <Button variant="ghost" className="px-2.5" onClick={() => setForm(null)} title="Close">
+                    <Button variant="ghost" className="px-2.5" onClick={closeForm} title="Close">
                       <X size={18} />
                     </Button>
                   }
                 />
+                <DraftBanner draft={draft} />
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                   <Field label="Name">
                     <input className="field" value={form.name} onChange={(e) => set({ name: e.target.value })} />
@@ -286,7 +296,7 @@ export default function SuppliersPage() {
                   </div>
                 </div>
                 <div className="mt-5 flex flex-wrap justify-end gap-2">
-                  <Button variant="ghost" onClick={() => setForm(null)}>
+                  <Button variant="ghost" onClick={closeForm}>
                     Cancel
                   </Button>
                   <Button variant="primary" disabled={saving} onClick={save}>

@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import type { Session } from "@supabase/supabase-js";
 import { supabase } from "./supabase";
@@ -118,7 +118,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [roleError, setRoleError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
+  /** The user whose role is loaded. */
+  const loadedFor = useRef<string | null>(null);
+
   const loadRole = useCallback(async (s: Session | null) => {
+    loadedFor.current = null;
     if (!s) {
       setRole(null);
       setPermissions({});
@@ -134,7 +138,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     const row = data as { role: string; permissions: unknown } | null;
     const r = row?.role;
-    setRole(r === "owner" || r === "staff" || r === "payroll" || r === "custom" ? r : null);
+    const known = r === "owner" || r === "staff" || r === "payroll" || r === "custom" ? r : null;
+    if (known) loadedFor.current = s.user.id;
+    setRole(known);
     setPermissions(cleanPermissions(row?.permissions));
     setRoleError(null);
   }, []);
@@ -150,10 +156,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     })();
     const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
       if (event === "INITIAL_SESSION") return;
-      setSession(s);
+      // supabase-js also sends SIGNED_IN each time the tab is shown again. For the same user nothing may
+      // change here: the loading state replaces the page, and everything typed in a form would be lost.
+      setSession((old) => (old && s && old.user.id === s.user.id && old.user.email === s.user.email ? old : s));
       // Defer the query: supabase-js must not be awaited inside this callback.
       window.setTimeout(() => {
-        if (event === "TOKEN_REFRESHED") return;
+        if (event === "TOKEN_REFRESHED" || (s && s.user.id === loadedFor.current)) return;
         setLoading(true);
         void loadRole(s).then(() => alive && setLoading(false));
       }, 0);

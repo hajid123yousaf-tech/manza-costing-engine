@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { fmtAmt, num, todayIso } from "@/lib/ledgers";
 import { REASONS, amountOf, categoryLabel, clearInventoryCaches, loadStockItems, qtyText, type Direction, type StockItem } from "@/lib/inventory";
+import { useFormDraft } from "@/lib/useFormDraft";
+import { DraftBanner } from "@/components/DraftBanner";
 import { SearchSelect, itemOption } from "@/components/inventory/InventoryUI";
 import { Button, ButtonLink, Card, ErrorNote, Field, PageHeader, Spinner, SuccessNote } from "@/components/ui";
 
@@ -46,6 +48,7 @@ export default function StockEntryPage() {
   }, [load]);
 
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
+  const draft = useFormDraft(`stock-${direction}`, form, setForm, { active: !!direction && !!items });
   const item = items?.find((i) => i.id === form.item_id) ?? null;
   const itemOptions = (items ?? []).map(itemOption);
   const isOut = direction === "out";
@@ -84,6 +87,7 @@ export default function StockEntryPage() {
     }
     setNotice(`${isOut ? "Stock Out" : "Stock In"} saved: ${item.name}, ${qtyText(Number(form.quantity))} ${item.unit}.`);
     setForm({ ...blank(direction), entry_date: form.entry_date });
+    draft.clear();
     await load();
   }
 
@@ -102,6 +106,7 @@ export default function StockEntryPage() {
         error ? null : <Spinner label="Loading items…" />
       ) : (
         <Card className="p-6">
+          <DraftBanner draft={draft} />
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             <div className="sm:col-span-2">
               <Field label="Item" hint={item ? `${categoryLabel(item.category)} · Current stock: ${qtyText(item.onHand)} ${item.unit} · Average rate ${fmtAmt(item.averageRate)}` : undefined}>

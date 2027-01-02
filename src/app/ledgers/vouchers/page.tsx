@@ -42,6 +42,8 @@ import {
   cn,
 } from "@/components/ui";
 import { ExportButtons, PeriodFilter, PrintReport, safeBack, usePeriod, usePrintMode } from "@/components/ledgers/LedgerUI";
+import { useFormDraft, type FormDraft } from "@/lib/useFormDraft";
+import { DraftBanner } from "@/components/DraftBanner";
 import { usePagedRows } from "@/components/usePagedRows";
 
 /* ---------- Form model ---------- */
@@ -206,7 +208,10 @@ export default function VouchersPage() {
     })();
   }, [data, deepLinkDone, setError, canEdit, setPeriod]);
 
+  const draft = useFormDraft("voucher", form, setForm, { id: form?.id, active: !!form });
+
   function closeForm() {
+    draft.clear();
     setForm(null);
     if (backTo) {
       const to = backTo;
@@ -407,6 +412,7 @@ export default function VouchersPage() {
               {form ? (
                 <VoucherForm
                   form={form}
+                  draft={draft}
                   setForm={setForm}
                   data={data}
                   L={L}
@@ -607,6 +613,7 @@ export default function VouchersPage() {
 
 function VoucherForm({
   form,
+  draft,
   setForm,
   data,
   L,
@@ -615,6 +622,7 @@ function VoucherForm({
   onCancel,
 }: {
   form: FormState;
+  draft: FormDraft;
   setForm: (f: FormState | null) => void;
   data: LedgerData;
   L: Lookups;
@@ -720,6 +728,7 @@ function VoucherForm({
         }
       />
 
+      <DraftBanner draft={draft} />
       <div className="mb-5 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
         {VOUCHER_TYPES.map((vt) => {
           const active = t === vt.value;

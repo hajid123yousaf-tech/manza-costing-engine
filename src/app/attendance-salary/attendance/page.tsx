@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { EditOnly } from "@/lib/auth";
+import { EditOnly, useAuth } from "@/lib/auth";
 import { loadActiveEmployees, rowsOf } from "@/lib/dataCache";
 import { fetchAllPages } from "@/lib/ledgersData";
 import { supabase } from "@/lib/supabase";
@@ -39,6 +39,8 @@ import {
   type Employee,
   type Shift,
 } from "@/lib/types";
+import { useFormDraft } from "@/lib/useFormDraft";
+import { DraftBanner } from "@/components/DraftBanner";
 import {
   Button,
   Card,
@@ -93,6 +95,9 @@ export default function AttendancePage() {
     { employee: EmployeeRow; row: MonthlySummaryRow }[]
   >([]);
   const [policy, setPolicy] = useState<CompanyPolicy>(DEFAULT_COMPANY_POLICY);
+
+  const { can } = useAuth();
+  const draft = useFormDraft("attendance", drafts, setDrafts, { id: date, active: !loading && can("attendance", "edit") });
 
   useEffect(() => {
     void (async () => {
@@ -240,6 +245,7 @@ export default function AttendancePage() {
       return;
     }
     setSuccess(`Saved attendance for ${employees.length} employee${employees.length === 1 ? "" : "s"}.`);
+    draft.clear();
     await load(date);
   }
 
@@ -347,6 +353,8 @@ export default function AttendancePage() {
 
       {error ? <ErrorNote message={error} /> : null}
       {success ? <SuccessNote message={success} /> : null}
+
+      {view === "daily" ? <DraftBanner draft={draft} /> : null}
 
       {view === "daily" && isSundayIso(date) && policy.sunday_paid_leave ? (
         <div className="mb-4 rounded-xl border border-hairline bg-canvas px-4 py-3 text-[0.9rem] text-ink-soft">

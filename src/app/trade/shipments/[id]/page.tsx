@@ -34,6 +34,8 @@ import {
 import { loadTradeHistory, type TradeHistory } from "@/lib/tradeHistory";
 import { usePrintMode } from "@/components/ledgers/LedgerUI";
 import { Dialog, StatusPill, TABLE_SCROLL, Tabs, VoidDialog } from "@/components/inventory/InventoryUI";
+import { useFormDraft } from "@/lib/useFormDraft";
+import { DraftBanner } from "@/components/DraftBanner";
 import { DocumentChecklist } from "@/components/trade/ShipmentFiles";
 import { InventoryTab } from "@/components/trade/ShipmentInventory";
 import { ShipmentPrint, type TradePrint } from "@/components/trade/ShipmentPrints";
@@ -577,6 +579,12 @@ function PaymentDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
+  const draft = useFormDraft(`payment:${s.id}`, form, setForm);
+
+  function close() {
+    draft.clear();
+    onClose();
+  }
 
   async function save() {
     if (!isDate(form.date)) return setError("Enter a date from the year 2000 or later.");
@@ -594,11 +602,13 @@ function PaymentDialog({
       setBusy(false);
       return setError(err.message);
     }
+    draft.clear();
     await onSaved();
   }
 
   return (
-    <Dialog title="Record payment" onClose={onClose}>
+    <Dialog title="Record payment" onClose={close}>
+      <DraftBanner draft={draft} />
       {error ? <ErrorNote message={error} /> : null}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Field label="Date">
@@ -618,7 +628,7 @@ function PaymentDialog({
         <p className="mt-3 text-[0.86rem] font-medium text-draft-ink">This is more than the balance of {money(s.currency, balance)}. You can still save it.</p>
       ) : null}
       <div className="mt-5 flex justify-end gap-2">
-        <Button variant="ghost" disabled={busy} onClick={onClose}>
+        <Button variant="ghost" disabled={busy} onClick={close}>
           Cancel
         </Button>
         <Button variant="primary" disabled={busy} onClick={() => void save()}>

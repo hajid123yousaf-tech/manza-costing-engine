@@ -28,6 +28,8 @@ import {
   type NamedItem,
   type RecordStamps,
 } from "@/lib/inventory";
+import { useFormDraft } from "@/lib/useFormDraft";
+import { DraftBanner } from "@/components/DraftBanner";
 import { Button, Card, ErrorNote, Field, Pill, SectionHeading, Spinner, cn } from "@/components/ui";
 
 const SECTIONS = [
@@ -427,6 +429,7 @@ export function ItemForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
+  const draft = useFormDraft("item", form, setForm, { id: item?.id });
 
   async function save() {
     if (!form.name.trim()) return setError("Enter the item name.");
@@ -455,12 +458,14 @@ export function ItemForm({
       setError(err.code === "23505" ? `"${row.name}" already exists in ${categoryLabel(row.category)}.` : err.message);
       return;
     }
+    draft.clear();
     onSaved();
   }
 
   return (
     <Card className="mb-6 p-6 print:hidden">
       <SectionHeading title={item ? "Edit item" : "New item"} />
+      <DraftBanner draft={draft} />
       {error ? <ErrorNote message={error} /> : null}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <Field label="Name">
@@ -515,7 +520,13 @@ export function ItemForm({
         ) : null}
       </div>
       <div className="mt-5 flex justify-end gap-2">
-        <Button variant="ghost" onClick={onCancel}>
+        <Button
+          variant="ghost"
+          onClick={() => {
+            draft.clear();
+            onCancel();
+          }}
+        >
           Cancel
         </Button>
         <Button variant="primary" disabled={busy} onClick={() => void save()}>

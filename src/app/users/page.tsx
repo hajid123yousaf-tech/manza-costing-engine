@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import { createClient } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
 import { ADD_MODULES, MODULES, cleanPermissions, useAuth, type Level, type ModuleKey, type Permissions, type Role, type UserRoleRow } from "@/lib/auth";
+import { useFormDraft } from "@/lib/useFormDraft";
+import { DraftBanner } from "@/components/DraftBanner";
 import { Button, Card, ErrorNote, Field, PageHeader, SectionHeading, Spinner, SuccessNote } from "@/components/ui";
 
 type Preset = "owner" | "staff" | "payroll" | "view" | "gatepass" | "store" | "trade" | "custom";
@@ -67,6 +69,9 @@ export default function UsersPage() {
   /** Unsaved access changes, by user id. */
   const [drafts, setDrafts] = useState<Record<string, Access>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
+
+  // The form for a new user holds a password, so it has no draft.
+  const draft = useFormDraft("user-access", drafts, setDrafts, { active: !!rows });
 
   const load = useCallback(async () => {
     const { data, error: err } = await supabase.from("user_roles").select(USER_COLUMNS).order("email", { ascending: true });
@@ -216,6 +221,7 @@ export default function UsersPage() {
       </Card>
 
       <SectionHeading title="Users and access" description="Choose a preset or set each module, then save." />
+      <DraftBanner draft={draft} />
       {!rows ? (
         error ? null : <Spinner label="Loading users…" />
       ) : (

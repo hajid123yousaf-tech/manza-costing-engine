@@ -16,6 +16,8 @@ import {
   type RecordStamps,
   type VoidStamps,
 } from "@/lib/inventory";
+import { useFormDraft } from "@/lib/useFormDraft";
+import { DraftBanner } from "@/components/DraftBanner";
 import { Dialog, HistoryDialog, ManagedNote, SearchSelect, VoidDialog, itemOption } from "@/components/inventory/InventoryUI";
 import { Button, ErrorNote, Field, Spinner } from "@/components/ui";
 
@@ -158,6 +160,13 @@ function EditEntryDialog({ entry, onClose, onSaved }: { entry: EntryRow; onClose
   const [error, setError] = useState<string | null>(null);
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
 
+  const draft = useFormDraft("stock-entry", form, setForm, { id: entry.id });
+
+  function close() {
+    draft.clear();
+    onClose();
+  }
+
   useEffect(() => {
     void (async () => {
       try {
@@ -185,18 +194,20 @@ function EditEntryDialog({ entry, onClose, onSaved }: { entry: EntryRow; onClose
       note: form.note.trim() || null,
     });
     setBusy(false);
-    if (err) setError(err);
-    else onSaved();
+    if (err) return setError(err);
+    draft.clear();
+    onSaved();
   }
 
   const item = items?.find((i) => i.id === form.item_id);
   return (
-    <Dialog title={`Edit ${entry.direction === "in" ? "Stock In" : "Stock Out"}`} onClose={onClose}>
+    <Dialog title={`Edit ${entry.direction === "in" ? "Stock In" : "Stock Out"}`} onClose={close}>
       {error ? <ErrorNote message={error} /> : null}
       {!items ? (
         error ? null : <Spinner label="Loading items…" />
       ) : (
         <>
+          <DraftBanner draft={draft} />
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="sm:col-span-2">
               <Field label="Item" hint={item ? categoryLabel(item.category) : undefined}>
@@ -223,7 +234,7 @@ function EditEntryDialog({ entry, onClose, onSaved }: { entry: EntryRow; onClose
             </Field>
           </div>
           <div className="mt-5 flex justify-end gap-2">
-            <Button variant="ghost" disabled={busy} onClick={onClose}>
+            <Button variant="ghost" disabled={busy} onClick={close}>
               Cancel
             </Button>
             <Button variant="primary" disabled={busy} onClick={() => void save()}>

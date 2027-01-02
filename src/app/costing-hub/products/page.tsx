@@ -1,10 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { EditOnly } from "@/lib/auth";
+import { EditOnly, useAuth } from "@/lib/auth";
 import { clearCache } from "@/lib/dataCache";
 import { supabase } from "@/lib/supabase";
 import { PRODUCT_COST_FIELDS, type Product } from "@/lib/types";
+import { useFormDraft } from "@/lib/useFormDraft";
+import { DraftBanner } from "@/components/DraftBanner";
 import {
   Button,
   Card,
@@ -43,6 +45,18 @@ export default function ProductsPage() {
   );
   const [adding, setAdding] = useState(false);
 
+  const { can } = useAuth();
+  // Saved rows leave these values, and the draft goes once nothing unsaved is left.
+  const draft = useFormDraft(
+    "products",
+    { newRow, edits },
+    (v) => {
+      setNewRow(v.newRow);
+      setEdits(v.edits);
+    },
+    { active: !loading && can("costing", "edit") },
+  );
+
   const load = useCallback(async () => {
     const { data, error } = await supabase
       .from("products")
@@ -50,7 +64,6 @@ export default function ProductsPage() {
       .order("sort_order", { ascending: true });
     setError(error ? error.message : null);
     setProducts((data ?? []) as Product[]);
-    setEdits({});
     setLoading(false);
   }, []);
 
@@ -60,11 +73,10 @@ export default function ProductsPage() {
     })();
   }, [load]);
 
-  /** Shows a saved row without loading the whole list again. */
+  /** Shows a saved row without loading the whole list again. Unsaved changes to other rows stay. */
   function applySaved(saved: Product) {
     clearCache("products");
     setProducts((list) => list.map((x) => (x.id === saved.id ? saved : x)));
-    setEdits({});
   }
 
   const visible = products.filter((p) => showInactive || p.is_active);
@@ -98,7 +110,10 @@ export default function ProductsPage() {
       .single();
     setSavingId(null);
     if (error) setError(error.message);
-    else applySaved(data as Product);
+    else {
+      applySaved(data as Product);
+      setEdits((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => id !== p.id)));
+    }
   }
 
   async function toggleActive(p: Product) {
@@ -179,6 +194,7 @@ export default function ProductsPage() {
 
       {error ? <ErrorNote message={error} /> : null}
 
+      <DraftBanner draft={draft} />
       {loading ? (
         <Spinner label="Loading products…" />
       ) : (

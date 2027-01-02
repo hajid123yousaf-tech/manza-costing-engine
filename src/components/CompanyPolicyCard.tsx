@@ -14,6 +14,8 @@ import {
   type SundayMode,
   type UndertimeMode,
 } from "@/lib/types";
+import { useFormDraft } from "@/lib/useFormDraft";
+import { DraftBanner } from "@/components/DraftBanner";
 import { Button, Card, ErrorNote, Field, Spinner, TimePicker, cn } from "@/components/ui";
 
 const numOrZero = (v: string) => (v === "" ? 0 : Number(v));
@@ -38,6 +40,13 @@ export function CompanyPolicyCard() {
       await load();
     })();
   }, [load]);
+
+  const formDraft = useFormDraft("company-policy", draft, setDraft, { id: "1", active: editing });
+
+  function stopEdit() {
+    formDraft.clear();
+    setEditing(false);
+  }
 
   function startEdit() {
     setDraft(policy);
@@ -67,7 +76,7 @@ export function CompanyPolicyCard() {
       setError(error.message);
       return;
     }
-    setEditing(false);
+    stopEdit();
     await load();
   }
 
@@ -110,6 +119,7 @@ export function CompanyPolicyCard() {
         <Spinner label="Loading policy…" />
       ) : editing ? (
         <div>
+          <DraftBanner draft={formDraft} />
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             <Field label="Shift start">
               <TimePicker
@@ -235,7 +245,7 @@ export function CompanyPolicyCard() {
             </Field>
           </div>
           <div className="mt-5 flex justify-end gap-2">
-            <Button disabled={saving} onClick={() => setEditing(false)}>
+            <Button disabled={saving} onClick={stopEdit}>
               Cancel
             </Button>
             <Button variant="primary" disabled={saving} onClick={save}>

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Pencil } from "lucide-react";
-import { EditOnly } from "@/lib/auth";
+import { EditOnly, useAuth } from "@/lib/auth";
 import { loadEmployeeList, type EmployeeListRow } from "@/lib/dataCache";
 import { fetchAllPages } from "@/lib/ledgersData";
 import { supabase } from "@/lib/supabase";
@@ -23,6 +23,8 @@ import {
   SuccessNote,
   cn,
 } from "@/components/ui";
+import { useFormDraft } from "@/lib/useFormDraft";
+import { DraftBanner } from "@/components/DraftBanner";
 import { usePagedRows } from "@/components/usePagedRows";
 
 type Txn = Omit<AdvanceTransaction, "created_at">;
@@ -55,6 +57,9 @@ export default function AdvancesPage() {
   const deepLinked = useRef(false);
   const formRef = useRef<HTMLDivElement>(null);
   const router = useRouter();
+
+  const { can } = useAuth();
+  const draft = useFormDraft("advance", form, setForm, { id: editingId, active: !loading && can("salary", "edit") });
 
   const load = useCallback(async () => {
     try {
@@ -107,6 +112,7 @@ export default function AdvancesPage() {
   }, [loading, transactions]);
 
   function stopEdit() {
+    draft.clear();
     setEditingId(null);
     setConfirmDelete(false);
     setForm((f) => ({ ...blankTxn(f.employee_id), date: f.date }));
@@ -204,6 +210,7 @@ export default function AdvancesPage() {
       stopEdit();
     } else {
       setForm((f) => ({ ...blankTxn(f.employee_id), date: f.date }));
+      draft.clear();
     }
   }
 
@@ -262,6 +269,7 @@ export default function AdvancesPage() {
                     : undefined
                 }
               />
+              <DraftBanner draft={draft} />
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
                 <Field label="Employee">
                   <select

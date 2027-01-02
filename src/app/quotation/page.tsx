@@ -4,6 +4,8 @@ import { useState } from "react";
 import { Plus, Printer, X } from "lucide-react";
 import { EditOnly, useAuth } from "@/lib/auth";
 import { todayIso } from "@/lib/attendanceSalary";
+import { useFormDraft } from "@/lib/useFormDraft";
+import { DraftBanner } from "@/components/DraftBanner";
 import { Button, Card, Field } from "@/components/ui";
 import { PRICE_TERMS, QuotationDocument, priceText, toNum, type PriceTerm } from "@/components/QuotationDocument";
 
@@ -39,6 +41,25 @@ export default function ManualQuotationPage() {
   const [insurance, setInsurance] = useState("0");
   const [rows, setRows] = useState<ManualRow[]>([emptyRow(1)]);
 
+  const draft = useFormDraft(
+    "quotation",
+    { customer, contact, dateText, daysText, term, port, currencyChoice, otherCurrency, freight, insurance, rows },
+    (v) => {
+      setCustomer(v.customer);
+      setContact(v.contact);
+      setDateText(v.dateText);
+      setDaysText(v.daysText);
+      setTerm(v.term);
+      setPort(v.port);
+      setCurrencyChoice(v.currencyChoice);
+      setOtherCurrency(v.otherCurrency);
+      setFreight(v.freight);
+      setInsurance(v.insurance);
+      setRows(v.rows);
+    },
+    { active: can("quotation", "edit") },
+  );
+
   if (!allowed) return null;
 
   const usesFreight = term !== "FOB";
@@ -64,6 +85,7 @@ export default function ManualQuotationPage() {
       </div>
 
       <Card className="mb-5 p-5 print:hidden">
+        <DraftBanner draft={draft} />
         <div className="mb-4 flex flex-wrap items-end gap-4">
           <div className="w-[16rem]">
             <Field label="Customer name">
