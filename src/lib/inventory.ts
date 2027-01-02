@@ -1,8 +1,9 @@
 /** Standalone stock register (tables: inventory_items, inventory_entries, inventory_documents). */
-import { cached } from "./dataCache";
+import { cached, clearCache, rowsOf } from "./dataCache";
 import { formatNumber } from "./format";
-import { num, round2 } from "./ledgers";
+import { num, periodFor, round2 } from "./ledgers";
 import { fetchAllPages } from "./ledgersData";
+import { supabase } from "./supabase";
 
 export const CATEGORIES = [
   { value: "yarn", label: "Yarn and raw material" },
@@ -48,10 +49,59 @@ export const REASONS: Record<Direction, string[]> = {
   out: ["Production issue", "Sale", "Wastage", "Other"],
 };
 
-export const DOC_TYPES: Record<DocType, { label: string; title: string; reason: string }> = {
-  gatepass: { label: "Gatepass", title: "GATEPASS", reason: "Gatepass" },
-  utilization: { label: "Utilization", title: "MATERIAL UTILIZATION", reason: "Utilization" },
+/** Reasons stored as codes on document lines. Manual entries store the text itself. */
+const REASON_LABELS: Record<string, string> = { gate_in: "Gate in", gate_out: "Gate out", utilization: "Utilization", other: "Other" };
+export const reasonLabel = (reason: string | null) => (reason ? (REASON_LABELS[reason] ?? reason) : "-");
+
+/** The three parts of the documents area. */
+export type DocKind = "gate_in" | "gate_out" | "utilization";
+
+interface KindInfo {
+  type: DocType;
+  direction: Direction;
+  /** Its list page. */
+  href: string;
+  label: string;
+  /** Printed at the top of the document. */
+  title: string;
+  supplierLabel: string;
+  empty: string;
+}
+
+/** The key is also the reason stored on the lines. */
+export const DOC_KINDS: Record<DocKind, KindInfo> = {
+  gate_in: {
+    type: "gatepass",
+    direction: "in",
+    href: "/inventory/gate-in",
+    label: "Gate In",
+    title: "GATE PASS - IN",
+    supplierLabel: "Received from",
+    empty: "No gate passes yet",
+  },
+  gate_out: {
+    type: "gatepass",
+    direction: "out",
+    href: "/inventory/gate-out",
+    label: "Gate Out",
+    title: "GATE PASS - OUT",
+    supplierLabel: "Sent to",
+    empty: "No gate passes yet",
+  },
+  utilization: {
+    type: "utilization",
+    direction: "out",
+    href: "/inventory/utilization",
+    label: "Utilization",
+    title: "UTILIZATION",
+    supplierLabel: "Supplier",
+    empty: "No utilizations yet",
+  },
 };
+export const DOC_KIND_LIST = Object.keys(DOC_KINDS) as DocKind[];
+
+export const kindOf = (d: { doc_type: DocType; direction: Direction }): DocKind =>
+  d.doc_type === "utilization" ? "utilization" : d.direction === "in" ? "gate_in" : "gate_out";
 
 /** The permission key for a document type. */
 export const docModule = (t: DocType): `inventory_${DocType}` => `inventory_${t}`;
@@ -70,6 +120,22 @@ export interface InventoryItem {
 
 /** All a user without stock access may see of an item. */
 export type NamedItem = Pick<InventoryItem, "id" | "name" | "unit" | "category" | "sub_type">;
+
+/** Who changed a record, and when. The emails and voided_at are filled by the database. */
+export interface RecordStamps {
+  created_at: string;
+  /** Not filled by the database: send it with every change. */
+  updated_at: string;
+  created_by_email: string | null;
+  updated_by_email: string | null;
+}
+
+export interface VoidStamps {
+  status: InventoryStatus;
+  void_reason: string | null;
+  voided_by_email: string | null;
+  voided_at: string | null;
+}
 
 export interface StockEntry {
   item_id: string;
@@ -93,6 +159,13 @@ export const ITEM_COLUMNS = "id, name, category, unit, opening_qty, opening_rate
 export const categoryLabel = (c: Category) => CATEGORIES.find((x) => x.value === c)?.label ?? c;
 export const subTypeLabel = (i: Pick<InventoryItem, "category" | "sub_type">) =>
   i.sub_type ? (SUB_TYPES[i.category]?.find((x) => x.value === i.sub_type)?.label ?? i.sub_type) : null;
+/** The types of a category, with any other type its items use. */
+export function typesFor(category: Category, items: NamedItem[]): { value: string; label: string }[] {
+  const types = [...SUB_TYPES[category]];
+  for (const i of items)
+    if (i.category === category && i.sub_type && !types.some((t) => t.value === i.sub_type)) types.push({ value: i.sub_type, label: i.sub_type });
+  return types;
+}
 export const qtyText = (n: number) => formatNumber(n, 3);
 /** Clears floating point noise from summed quantities. */
 export const roundQty = (n: number) => Math.round(n * 1000) / 1000;
@@ -108,10 +181,14 @@ export function cleanItem<T extends InventoryItem>(i: T): T {
   };
 }
 
-/** `entries` must be this item's posted entries, oldest first. */
+/**
+ * `entries` must be this item's posted entries, oldest first.
+ * The average rate covers only what came in with a rate above 0, so entries without one do not pull it down.
+ */
 export function computeStock(item: Pick<InventoryItem, "opening_qty" | "opening_rate">, entries: Omit<StockEntry, "item_id">[]): Stock {
   let received = item.opening_qty;
-  let receivedValue = item.opening_qty * item.opening_rate;
+  let rated = item.opening_rate > 0 ? item.opening_qty : 0;
+  let ratedValue = rated * item.opening_rate;
   let issued = 0;
   let lastRate: number | null = null;
   for (const e of entries) {
@@ -121,15 +198,22 @@ export function computeStock(item: Pick<InventoryItem, "opening_qty" | "opening_
       continue;
     }
     received += quantity;
-    receivedValue += quantity * num(e.rate);
-    if (e.rate !== null) lastRate = num(e.rate);
+    if (e.rate === null) continue;
+    const rate = num(e.rate);
+    lastRate = rate;
+    if (rate > 0) {
+      rated += quantity;
+      ratedValue += quantity * rate;
+    }
   }
   const onHand = roundQty(received - issued);
-  const averageRate = received > 0 ? receivedValue / received : 0;
+  const averageRate = rated > 0 ? ratedValue / rated : 0;
   return { onHand, lastRate, averageRate, value: round2(onHand * averageRate) };
 }
 
-/* Cached for 60 seconds: clear "inventory_items" or "inventory_entries" after writing to one. */
+/* Cached for 60 seconds: call clearInventoryCaches after every write. */
+
+export const clearInventoryCaches = () => clearCache("inventory_items", "inventory_entries", "inventory_documents");
 
 /** Active items by name, without quantities or rates. */
 export function loadItemNames(): Promise<NamedItem[]> {
@@ -169,3 +253,92 @@ export async function loadStockItems(includeInactive = false): Promise<StockItem
     .filter((item) => includeInactive || item.is_active)
     .map((item) => ({ ...item, ...computeStock(item, byItem.get(item.id) ?? []) }));
 }
+
+/** Posted gate passes dated this month. */
+export const loadGateCounts = () =>
+  cached("inventory_documents:month", async () => {
+    const month = periodFor("this_month");
+    const count = async (direction: Direction) => {
+      const { count: n, error } = await supabase
+        .from("inventory_documents")
+        .select("id", { count: "exact", head: true })
+        .eq("doc_type", "gatepass")
+        .eq("direction", direction)
+        .eq("status", "posted")
+        .gte("doc_date", month.from ?? "")
+        .lte("doc_date", month.to ?? "");
+      if (error) throw new Error(error.message || "Could not count the gate passes.");
+      return n ?? 0;
+    };
+    const [gateIn, gateOut] = await Promise.all([count("in"), count("out")]);
+    return { gateIn, gateOut };
+  });
+
+/* ---------- Documents ---------- */
+
+export interface GateSupplier {
+  id: string;
+  name: string;
+}
+
+/** Supplier names only: inventory pages never read ledger_suppliers. */
+export const loadGateSuppliers = () => cached("ledger_suppliers:gate", () => rowsOf<GateSupplier>(supabase.rpc("gate_suppliers")));
+
+export interface InventoryDocumentData extends RecordStamps, VoidStamps {
+  id: string;
+  doc_type: DocType;
+  direction: Direction;
+  doc_no: string;
+  doc_date: string;
+  supplier_id: string | null;
+  supplier_name: string | null;
+  reference: string | null;
+  vehicle_no: string | null;
+  driver_name: string | null;
+  /** A typed supplier name on a gate pass, what the goods were used for on a utilization. */
+  destination: string | null;
+  remarks: string | null;
+}
+
+export interface InventoryDocumentLine extends VoidStamps {
+  id: string;
+  item_id: string;
+  entry_date: string;
+  quantity: number;
+  /** Not loaded for users without stock access. */
+  rate?: number | null;
+  party: string | null;
+  reference_no: string | null;
+  note: string | null;
+  inventory_items: NamedItem;
+}
+
+const DOCUMENT_COLUMNS =
+  "id, doc_type, direction, doc_no, doc_date, supplier_id, supplier_name, reference, vehicle_no, driver_name, destination, remarks, " +
+  "status, void_reason, voided_by_email, voided_at, created_at, updated_at, created_by_email, updated_by_email";
+const LINE_COLUMNS =
+  "id, item_id, entry_date, quantity, party, reference_no, note, status, void_reason, voided_by_email, voided_at, " +
+  "inventory_items(id, name, unit, category, sub_type)";
+
+export interface LoadedDocument {
+  doc: InventoryDocumentData;
+  /** In the typed order, void ones too. */
+  lines: InventoryDocumentLine[];
+}
+
+/** Null when there is no such document. */
+export async function loadDocument(id: string, withRates: boolean): Promise<LoadedDocument | null> {
+  const [docs, lines] = await Promise.all([
+    rowsOf<InventoryDocumentData>(supabase.from("inventory_documents").select(DOCUMENT_COLUMNS).eq("id", id)),
+    fetchAllPages<InventoryDocumentLine>(
+      "inventory_entries",
+      withRates ? `${LINE_COLUMNS}, rate` : LINE_COLUMNS,
+      ["created_at", "id"],
+      (q) => q.eq("document_id", id),
+    ),
+  ]);
+  return docs[0] ? { doc: docs[0], lines } : null;
+}
+
+/** Marks the lines that were voided together with their document. Only these come back when it is restored. */
+export const DOCUMENT_VOIDED = "Document voided:";

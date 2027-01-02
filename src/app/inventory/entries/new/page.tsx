@@ -1,11 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { clearCache } from "@/lib/dataCache";
 import { supabase } from "@/lib/supabase";
 import { fmtAmt, num, todayIso } from "@/lib/ledgers";
-import { REASONS, amountOf, loadStockItems, qtyText, type Direction, type StockItem } from "@/lib/inventory";
-import { ItemOptions, ItemPicker } from "@/components/inventory/InventoryUI";
+import { REASONS, amountOf, categoryLabel, clearInventoryCaches, loadStockItems, qtyText, type Direction, type StockItem } from "@/lib/inventory";
+import { SearchSelect, itemOption } from "@/components/inventory/InventoryUI";
 import { Button, ButtonLink, Card, ErrorNote, Field, PageHeader, Spinner, SuccessNote } from "@/components/ui";
 
 const blank = (direction: Direction) => ({
@@ -24,8 +23,6 @@ export default function StockEntryPage() {
   const [direction, setDirection] = useState<Direction | null>(null);
   const [items, setItems] = useState<StockItem[] | null>(null);
   const [form, setForm] = useState(() => blank("in"));
-  /** Changes after each save, to empty the item search box. */
-  const [formKey, setFormKey] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -50,6 +47,7 @@ export default function StockEntryPage() {
 
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
   const item = items?.find((i) => i.id === form.item_id) ?? null;
+  const itemOptions = (items ?? []).map(itemOption);
   const isOut = direction === "out";
   const overStock = isOut && !!item && num(form.quantity) > item.onHand;
 
@@ -78,7 +76,7 @@ export default function StockEntryPage() {
       reference_no: form.reference_no.trim() || null,
       note: form.note.trim() || null,
     });
-    clearCache("inventory_entries");
+    clearInventoryCaches();
     setBusy(false);
     if (err) {
       setError(err.message);
@@ -86,15 +84,14 @@ export default function StockEntryPage() {
     }
     setNotice(`${isOut ? "Stock Out" : "Stock In"} saved: ${item.name}, ${qtyText(Number(form.quantity))} ${item.unit}.`);
     setForm({ ...blank(direction), entry_date: form.entry_date });
-    setFormKey((k) => k + 1);
     await load();
   }
 
   return (
     <div>
       <PageHeader title={!direction ? "Stock entry" : isOut ? "Stock Out" : "Stock In"}>
-        <ButtonLink href="/inventory" variant="ghost">
-          Back to inventory
+        <ButtonLink href="/inventory/entries" variant="ghost">
+          Back to stock entries
         </ButtonLink>
       </PageHeader>
 
@@ -105,11 +102,10 @@ export default function StockEntryPage() {
         error ? null : <Spinner label="Loading items…" />
       ) : (
         <Card className="p-6">
-          <ItemOptions items={items} />
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             <div className="sm:col-span-2">
-              <Field label="Item" hint={item ? `Current stock: ${qtyText(item.onHand)} ${item.unit} · Average rate ${fmtAmt(item.averageRate)}` : undefined}>
-                <ItemPicker key={formKey} items={items} onPick={pick} label="Item" />
+              <Field label="Item" hint={item ? `${categoryLabel(item.category)} · Current stock: ${qtyText(item.onHand)} ${item.unit} · Average rate ${fmtAmt(item.averageRate)}` : undefined}>
+                <SearchSelect options={itemOptions} value={form.item_id} onChange={pick} label="Item" placeholder="Type to search items" />
               </Field>
             </div>
             <Field label="Date">

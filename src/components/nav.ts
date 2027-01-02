@@ -29,7 +29,7 @@ export function navFor(isOwner: boolean, can: (module: ModuleKey, level: Level) 
     if (item.module === "inventory") return INVENTORY_MODULES.some((m) => can(m, "view"));
     return item.module ? can(item.module, "view") : isOwner;
   }).map((item) =>
-    // Without stock access, Inventory opens on the documents.
-    item.module === "inventory" && !can("inventory", "view") ? { ...item, href: "/inventory/documents" } : item,
+    // Without stock access, Inventory opens on the gate passes or utilizations.
+    item.module === "inventory" && !can("inventory", "view") ? { ...item, href: can("inventory_gatepass", "view") ? "/inventory/gate-in" : "/inventory/utilization" } : item,
   );
 }

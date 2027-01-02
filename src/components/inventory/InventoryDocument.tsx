@@ -1,37 +1,11 @@
 import Image from "next/image";
 import { fmtAmt, num, round2 } from "@/lib/ledgers";
-import { DOC_TYPES, amountOf, qtyText, type DocType, type InventoryStatus } from "@/lib/inventory";
+import { DOC_KINDS, amountOf, kindOf, qtyText, type InventoryDocumentData, type InventoryDocumentLine } from "@/lib/inventory";
 import { longDate } from "@/components/QuotationDocument";
-
-export interface InventoryDocumentData {
-  id: string;
-  doc_type: DocType;
-  doc_no: string;
-  doc_date: string;
-  reference: string | null;
-  vehicle_no: string | null;
-  driver_name: string | null;
-  destination: string | null;
-  remarks: string | null;
-  status: InventoryStatus;
-  void_reason: string | null;
-  created_by_email: string | null;
-  voided_by_email: string | null;
-  voided_at: string | null;
-}
-
-export interface InventoryDocumentLine {
-  id: string;
-  quantity: number;
-  /** Not loaded for users without stock access. */
-  rate?: number | null;
-  status: InventoryStatus;
-  inventory_items: { name: string; unit: string };
-}
 
 const LINES_PER_PAGE = 12;
 
-/** The printable A4 gatepass / utilization, in the quotation's letterhead style. Long documents run over several pages. */
+/** The printable A4 gate pass or utilization, in the quotation's letterhead style. Long documents run over several pages. */
 export function InventoryDocument({
   doc,
   lines,
@@ -46,14 +20,18 @@ export function InventoryDocument({
     lines.slice(i * LINES_PER_PAGE, (i + 1) * LINES_PER_PAGE),
   );
   const total = round2(lines.reduce((s, l) => s + amountOf(l.quantity, l.rate ?? null), 0));
+  const kind = kindOf(doc);
+  const info = DOC_KINDS[kind];
+  const supplier = kind === "utilization" ? doc.supplier_name : (doc.supplier_name ?? doc.destination);
   const [y, m, d] = doc.doc_date.split("-").map(Number);
   const details = [
     { label: "Document no.", value: doc.doc_no },
     { label: "Date", value: longDate(new Date(y, m - 1, d)) },
-    { label: "Container / reference", value: doc.reference },
-    { label: "Destination", value: doc.destination },
+    { label: info.supplierLabel, value: supplier },
+    ...(kind === "utilization" ? [{ label: "Used for", value: doc.destination }] : []),
     { label: "Vehicle no.", value: doc.vehicle_no },
     { label: "Driver", value: doc.driver_name },
+    { label: "Reference", value: doc.reference },
   ];
 
   return (
@@ -62,11 +40,11 @@ export function InventoryDocument({
         <article key={p} className="inventory-doc mx-auto flex min-h-[297mm] w-[210mm] flex-col bg-white text-[#1f2937] shadow-sm">
           <header className="flex items-center justify-between bg-[#1F3A5F] px-[20mm] py-[8mm] text-white">
             <div>
-              <Image src="/manza-logo-white.png" alt="Manza Textile Mills" width={180} height={54} unoptimized className="h-[54px] w-auto" />
+              <Image src="/manza-logo-white.png" alt="Manza Textile Mills" width={180} height={54} loading="eager" unoptimized className="h-[54px] w-auto" />
               <p className="mt-2 text-[0.72rem]">Manza Textile Mills, 67-Sadhar, 15 KM Jhang Road, Faisalabad</p>
             </div>
             <div className="text-right">
-              <p className="text-[1.35rem] font-bold leading-tight tracking-wide">{DOC_TYPES[doc.doc_type].title}</p>
+              <p className="text-[1.35rem] font-bold leading-tight tracking-wide">{info.title}</p>
               <p className="mt-1.5 text-[0.85rem]">{doc.doc_no}</p>
               {pages.length > 1 ? (
                 <p className="text-[0.75rem]">
@@ -87,7 +65,7 @@ export function InventoryDocument({
               {details.map((x) => (
                 <div key={x.label} className="flex gap-2">
                   <dt className="w-[36mm] shrink-0 font-bold text-[#1F3A5F]">{x.label}</dt>
-                  <dd className="min-w-0 break-words">{x.value || "—"}</dd>
+                  <dd className="min-w-0 break-words">{x.value || "-"}</dd>
                 </div>
               ))}
               {doc.remarks ? (

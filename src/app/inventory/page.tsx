@@ -4,8 +4,22 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AddOrEdit, EditOnly, useAuth } from "@/lib/auth";
 import { fmtAmt, round2 } from "@/lib/ledgers";
-import { CATEGORIES, SUB_TYPES, categoryLabel, isLow, loadStockItems, qtyText, subTypeLabel, type Category, type StockItem } from "@/lib/inventory";
-import { ItemForm, Tabs } from "@/components/inventory/InventoryUI";
+import {
+  CATEGORIES,
+  DOC_KINDS,
+  DOC_KIND_LIST,
+  SUB_TYPES,
+  categoryLabel,
+  docModule,
+  isLow,
+  loadGateCounts,
+  loadStockItems,
+  qtyText,
+  subTypeLabel,
+  type Category,
+  type StockItem,
+} from "@/lib/inventory";
+import { ItemForm, TABLE_SCROLL, Tabs } from "@/components/inventory/InventoryUI";
 import { Button, ButtonLink, Card, ErrorNote, PageHeader, Pill, Spinner, SuccessNote, cn } from "@/components/ui";
 import { usePagedRows } from "@/components/usePagedRows";
 
@@ -13,6 +27,8 @@ const TABS: { value: Category | "all"; label: string }[] = [{ value: "all", labe
 
 export default function InventoryPage() {
   const { can } = useAuth();
+  const seesGate = can("inventory_gatepass", "view");
+  const [gate, setGate] = useState<{ gateIn: number; gateOut: number } | null>(null);
   const [items, setItems] = useState<StockItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -38,7 +54,24 @@ export default function InventoryPage() {
     })();
   }, [load]);
 
+  useEffect(() => {
+    if (!seesGate) return;
+    void (async () => {
+      try {
+        setGate(await loadGateCounts());
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Could not count the gate passes.");
+      }
+    })();
+  }, [seesGate]);
+
   const types = tab === "all" ? [] : SUB_TYPES[tab];
+
+  /** Active items only, whatever the filters below. */
+  const summary = useMemo(() => {
+    const active = (items ?? []).filter((i) => i.is_active);
+    return { count: active.length, low: active.filter(isLow).length, value: round2(active.reduce((s, i) => s + i.value, 0)) };
+  }, [items]);
 
   /** Active items only. A chosen type narrows the total of its category. */
   const totals = useMemo(
@@ -67,8 +100,11 @@ export default function InventoryPage() {
             <ButtonLink href="/inventory/entries/new?direction=in">Stock In</ButtonLink>
             <ButtonLink href="/inventory/entries/new?direction=out">Stock Out</ButtonLink>
           </AddOrEdit>
-          {can("inventory_gatepass", "add") ? <ButtonLink href="/inventory/documents/new?type=gatepass">Gatepass</ButtonLink> : null}
-          {can("inventory_utilization", "add") ? <ButtonLink href="/inventory/documents/new?type=utilization">Utilization</ButtonLink> : null}
+          {DOC_KIND_LIST.filter((k) => can(docModule(DOC_KINDS[k].type), "add")).map((k) => (
+            <ButtonLink key={k} href={`/inventory/documents/new?type=${k}`}>
+              New {DOC_KINDS[k].label}
+            </ButtonLink>
+          ))}
           <EditOnly>
             <Button
               variant="primary"
@@ -101,6 +137,18 @@ export default function InventoryPage() {
         error ? null : <Spinner label="Loading inventory…" />
       ) : (
         <>
+          <div className={cn("mb-5 grid grid-cols-2 gap-5", seesGate ? "lg:grid-cols-5" : "lg:grid-cols-3")}>
+            <SummaryCard label="Total items" value={String(summary.count)} />
+            <SummaryCard label="Low stock" value={String(summary.low)} alert={summary.low > 0} />
+            <SummaryCard label="Stock value (PKR)" value={fmtAmt(summary.value)} />
+            {seesGate ? (
+              <>
+                <SummaryCard label="Gate in this month" value={gate ? String(gate.gateIn) : "-"} />
+                <SummaryCard label="Gate out this month" value={gate ? String(gate.gateOut) : "-"} />
+              </>
+            ) : null}
+          </div>
+
           <div className="mb-6 grid grid-cols-2 gap-5 lg:grid-cols-4">
             {totals.map((t) => (
               <Card key={t.label} className="p-5">
@@ -155,10 +203,10 @@ export default function InventoryPage() {
           </div>
 
           <Card className="overflow-hidden">
-            <div className="overflow-x-auto">
+            <div className={TABLE_SCROLL}>
               <table className="w-full text-left text-[0.9rem]">
                 <thead>
-                  <tr className="border-b border-hairline text-[0.78rem] font-medium text-ink-soft">
+                  <tr className="text-[0.78rem] text-ink-soft">
                     <th className="px-4 py-3 font-medium">Item</th>
                     <th className="px-4 py-3 font-medium">Category</th>
                     <th className="px-4 py-3 font-medium">Type</th>
@@ -187,7 +235,7 @@ export default function InventoryPage() {
                           {qtyText(i.onHand)}
                         </td>
                         <td className="whitespace-nowrap px-4 py-2.5 text-right tabular-nums text-ink-soft">
-                          {i.lastRate === null ? "—" : fmtAmt(i.lastRate)}
+                          {i.lastRate === null ? "-" : fmtAmt(i.lastRate)}
                         </td>
                         <td className="whitespace-nowrap px-4 py-2.5 text-right tabular-nums text-ink-soft">{fmtAmt(i.averageRate)}</td>
                         <td className="whitespace-nowrap px-4 py-2.5 text-right font-medium tabular-nums text-ink">{fmtAmt(i.value)}</td>
@@ -218,5 +266,14 @@ export default function InventoryPage() {
         </>
       )}
     </div>
+  );
+}
+
+function SummaryCard({ label, value, alert = false }: { label: string; value: string; alert?: boolean }) {
+  return (
+    <Card className="p-5">
+      <p className="text-[0.8rem] font-medium text-ink-soft">{label}</p>
+      <p className={cn("mt-1 text-[1.3rem] font-bold tabular-nums", alert ? "text-danger-ink" : "text-ink")}>{value}</p>
+    </Card>
   );
 }

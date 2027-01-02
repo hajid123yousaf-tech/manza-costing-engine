@@ -17,8 +17,8 @@ export const MODULES = [
   { key: "orders", label: "Orders", href: "/orders" },
   { key: "quotation", label: "Quotation", href: "/quotation" },
   { key: "inventory", label: "Inventory stock", href: "/inventory" },
-  { key: "inventory_gatepass", label: "Gatepass", href: "/inventory/documents" },
-  { key: "inventory_utilization", label: "Utilization", href: "/inventory/documents" },
+  { key: "inventory_gatepass", label: "Gatepass", href: "/inventory/gate-in" },
+  { key: "inventory_utilization", label: "Utilization", href: "/inventory/utilization" },
 ] as const;
 
 export type ModuleKey = (typeof MODULES)[number]["key"];
@@ -56,6 +56,7 @@ const under = (pathname: string, base: string) => pathname === base || pathname.
  * The inventory documents pages belong to two modules: use modulesFor there.
  */
 export function moduleFor(pathname: string): ModuleKey | null {
+  if (under(pathname, "/inventory/gate-out")) return "inventory_gatepass";
   const hits = MODULES.filter((m) => under(pathname, m.href));
   return hits.sort((a, b) => b.href.length - a.href.length)[0]?.key ?? null;
 }
@@ -73,8 +74,8 @@ const ADD_PAGES = [
   /^\/ledgers\/vouchers$/,
   /^\/ledgers\/(employees|expenses)\/[^/]+$/,
   /^\/inventory$/,
-  /^\/inventory\/entries\/new$/,
-  /^\/inventory\/documents(\/|$)/,
+  /^\/inventory\/entries(\/new)?$/,
+  /^\/inventory\/(gate-in|gate-out|utilization|documents)(\/|$)/,
 ];
 
 /** Keeps only known modules and levels from the jsonb column. */
@@ -183,14 +184,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
     const canChange = (pathname: string) => {
       const level: Level = ADD_PAGES.some((p) => p.test(pathname)) ? "add" : "edit";
-      // The inventory overview also has the New gatepass and New utilization buttons.
+      // The inventory overview also has the buttons for new gate passes and utilizations.
       const modules = pathname === "/inventory" ? INVENTORY_MODULES : modulesFor(pathname);
       return modules.some((m) => can(m, level));
     };
     const first = HOME_ORDER.find((k) => can(k, "view"));
     const home = MODULES.find((m) => m.key === first)?.href ?? null;
     const fallbackFor = (pathname: string) =>
-      (under(pathname, "/inventory") ? ["/inventory", "/inventory/documents"].find(canOpen) : undefined) ?? home;
+      (under(pathname, "/inventory") ? ["/inventory", "/inventory/gate-in", "/inventory/utilization"].find(canOpen) : undefined) ?? home;
     return { loading, session, role, roleError, can, canOpen, canChange, fallbackFor, home, signOut };
   }, [loading, session, role, permissions, roleError, signOut]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

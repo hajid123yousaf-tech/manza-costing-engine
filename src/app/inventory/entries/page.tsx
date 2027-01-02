@@ -2,33 +2,18 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { AddOrEdit } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
 import { dateLabel, fmtAmt, num, periodFor, voidedText, type Period } from "@/lib/ledgers";
-import { CATEGORIES, amountOf, loadItems, qtyText, type Category, type Direction, type DocType, type InventoryItem, type InventoryStatus } from "@/lib/inventory";
-import { DocumentRef, Pager } from "@/components/inventory/InventoryUI";
+import { CATEGORIES, amountOf, loadItems, qtyText, reasonLabel, type Category, type Direction, type InventoryItem } from "@/lib/inventory";
+import { ENTRY_COLUMNS, EntryActions, type EntryRow } from "@/components/inventory/EntryActions";
+import { DocumentRef, EditedNote, Pager, TABLE_SCROLL } from "@/components/inventory/InventoryUI";
 import { PeriodFilter } from "@/components/ledgers/LedgerUI";
-import { Card, ErrorNote, PageHeader, Pill, Spinner, cn } from "@/components/ui";
+import { ButtonLink, Card, ErrorNote, PageHeader, Pill, Spinner, SuccessNote, cn } from "@/components/ui";
 
 const PAGE_SIZE = 100;
 
-interface EntryRow {
-  id: string;
-  item_id: string;
-  entry_date: string;
-  direction: Direction;
-  reason: string | null;
-  quantity: number;
-  rate: number | null;
-  party: string | null;
-  reference_no: string | null;
-  status: InventoryStatus;
-  void_reason: string | null;
-  created_by_email: string | null;
-  voided_by_email: string | null;
-  document_id: string | null;
-  inventory_items: { name: string; unit: string };
-  inventory_documents: { doc_no: string; doc_type: DocType } | null;
-}
+type ListRow = EntryRow & { inventory_items: { name: string; unit: string } };
 
 interface Filters {
   period: Period;
@@ -49,11 +34,17 @@ export default function InventoryEntriesPage() {
     page: 0,
   }));
   const [items, setItems] = useState<Pick<InventoryItem, "id" | "name" | "category">[]>([]);
-  const [result, setResult] = useState<{ rows: EntryRow[]; count: number } | null>(null);
+  const [result, setResult] = useState<{ rows: ListRow[]; count: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  /** Changes after an entry is changed, to load the page again. */
+  const [reloads, setReloads] = useState(0);
 
   /** Any filter change goes back to the first page. */
-  const set = (patch: Partial<Filters>) => setFilters((f) => ({ ...f, page: 0, ...patch }));
+  const set = (patch: Partial<Filters>) => {
+    setNotice(null);
+    setFilters((f) => ({ ...f, page: 0, ...patch }));
+  };
 
   useEffect(() => {
     void (async () => {
@@ -70,10 +61,7 @@ export default function InventoryEntriesPage() {
     void (async () => {
       let q = supabase
         .from("inventory_entries")
-        .select(
-          "id, item_id, entry_date, direction, reason, quantity, rate, party, reference_no, status, void_reason, created_by_email, voided_by_email, document_id, inventory_items!inner(name, unit), inventory_documents(doc_no, doc_type)",
-          { count: "exact" },
-        );
+        .select(`${ENTRY_COLUMNS}, inventory_items!inner(name, unit)`, { count: "exact" });
       if (filters.period.from) q = q.gte("entry_date", filters.period.from);
       if (filters.period.to) q = q.lte("entry_date", filters.period.to);
       if (filters.category !== "all") q = q.eq("inventory_items.category", filters.category);
@@ -92,19 +80,29 @@ export default function InventoryEntriesPage() {
         return;
       }
       setError(null);
-      setResult({ rows: (data ?? []) as unknown as EntryRow[], count: count ?? 0 });
+      setResult({ rows: (data ?? []) as unknown as ListRow[], count: count ?? 0 });
     })();
     return () => {
       current = false;
     };
-  }, [filters]);
+  }, [filters, reloads]);
 
   const itemOptions = items.filter((i) => filters.category === "all" || i.category === filters.category);
 
   return (
     <div>
-      <PageHeader title="Inventory entries" description="Every stock in and stock out, newest first." />
+      <PageHeader title="Stock entries" description="Every stock in and stock out, newest first.">
+        <AddOrEdit>
+          <ButtonLink href="/inventory/entries/new?direction=in" variant="primary">
+            Stock In
+          </ButtonLink>
+          <ButtonLink href="/inventory/entries/new?direction=out" variant="primary">
+            Stock Out
+          </ButtonLink>
+        </AddOrEdit>
+      </PageHeader>
       {error ? <ErrorNote message={error} /> : null}
+      {notice ? <SuccessNote message={notice} /> : null}
 
       <Card className="mb-5 p-5">
         <div className="flex flex-col gap-4">
@@ -154,10 +152,10 @@ export default function InventoryEntriesPage() {
       ) : (
         <>
           <Card className="overflow-hidden">
-            <div className="overflow-x-auto">
+            <div className={TABLE_SCROLL}>
               <table className="w-full text-left text-[0.88rem]">
                 <thead>
-                  <tr className="border-b border-hairline text-[0.78rem] font-medium text-ink-soft">
+                  <tr className="text-[0.78rem] text-ink-soft">
                     <th className="px-3 py-3 font-medium">Date</th>
                     <th className="px-3 py-3 font-medium">Item</th>
                     <th className="px-3 py-3 font-medium">In / Out</th>
@@ -169,6 +167,7 @@ export default function InventoryEntriesPage() {
                     <th className="px-3 py-3 text-right font-medium">Rate</th>
                     <th className="px-3 py-3 text-right font-medium">Amount</th>
                     <th className="px-3 py-3 font-medium">By</th>
+                    <th className="px-3 py-3" aria-label="Actions" />
                   </tr>
                 </thead>
                 <tbody>
@@ -180,32 +179,43 @@ export default function InventoryEntriesPage() {
                       <tr key={r.id} className="border-b border-hairline align-top last:border-0">
                         <td className={cn(cell, "whitespace-nowrap")}>{dateLabel(r.entry_date)}</td>
                         <td className="px-3 py-2">
-                          <Link href={`/inventory/items/${r.item_id}`} className={cn("font-medium text-ink hover:underline", isVoid && "opacity-60")}>
+                          <Link href={`/inventory/items/${r.item_id}`} className={cn("font-medium text-ink hover:underline", isVoid && "line-through opacity-60")}>
                             {r.inventory_items.name}
                           </Link>
                           {isVoid ? <span className="block text-[0.78rem] text-danger-ink">{voidedText(r)}</span> : null}
+                          <EditedNote record={r} />
                         </td>
                         <td className="px-3 py-2">
                           <Pill tone={r.direction === "in" ? "mint" : "neutral"}>{r.direction === "in" ? "In" : "Out"}</Pill>
                         </td>
-                        <td className={cell}>{r.reason || "—"}</td>
-                        <td className={cell}>{r.party || "—"}</td>
-                        <td className={cell}>{r.reference_no || "—"}</td>
+                        <td className={cell}>{reasonLabel(r.reason)}</td>
+                        <td className={cell}>{r.party || "-"}</td>
+                        <td className={cell}>{r.reference_no || "-"}</td>
                         <td className="whitespace-nowrap px-3 py-2">
                           <DocumentRef id={r.document_id} doc={r.inventory_documents} />
                         </td>
                         <td className={number}>
                           {qtyText(num(r.quantity))} {r.inventory_items.unit}
                         </td>
-                        <td className={number}>{r.rate === null ? "—" : fmtAmt(num(r.rate))}</td>
-                        <td className={number}>{r.rate === null ? "—" : fmtAmt(amountOf(r.quantity, r.rate))}</td>
+                        <td className={number}>{r.rate === null ? "-" : fmtAmt(num(r.rate))}</td>
+                        <td className={number}>{r.rate === null ? "-" : fmtAmt(amountOf(r.quantity, r.rate))}</td>
                         <td className="whitespace-nowrap px-3 py-2 text-[0.8rem] text-ink-soft">{r.created_by_email || "-"}</td>
+                        <td className="whitespace-nowrap px-2 py-1">
+                          <EntryActions
+                            entry={r}
+                            itemName={r.inventory_items.name}
+                            onDone={(message) => {
+                              setNotice(message);
+                              setReloads((n) => n + 1);
+                            }}
+                          />
+                        </td>
                       </tr>
                     );
                   })}
                   {result.rows.length === 0 ? (
                     <tr>
-                      <td colSpan={11} className="px-4 py-8 text-center text-[0.9rem] text-ink-soft">
+                      <td colSpan={12} className="px-4 py-8 text-center text-[0.9rem] text-ink-soft">
                         No entries match these filters.
                       </td>
                     </tr>

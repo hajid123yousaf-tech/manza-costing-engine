@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import { Printer } from "lucide-react";
-import { clearCache } from "@/lib/dataCache";
 import { supabase } from "@/lib/supabase";
 import { EditOnly } from "@/lib/auth";
 import { dateLabel, fmtAmt, inPeriod, num, periodLabel, voidedText, type ReportTable } from "@/lib/ledgers";
@@ -13,51 +12,31 @@ import {
   amountOf,
   categoryLabel,
   cleanItem,
+  clearInventoryCaches,
   computeStock,
   isLow,
   qtyText,
+  reasonLabel,
   roundQty,
   subTypeLabel,
-  type Direction,
-  type DocType,
   type InventoryItem,
-  type InventoryStatus,
+  type RecordStamps,
 } from "@/lib/inventory";
-import { DocumentRef, ItemForm, VoidForm } from "@/components/inventory/InventoryUI";
-import { PeriodFilter, PrintReport, usePeriod, usePrintMode } from "@/components/ledgers/LedgerUI";
+import { ENTRY_COLUMNS, EntryActions, type EntryRow } from "@/components/inventory/EntryActions";
+import { DocumentRef, EditedNote, HistoryDialog, ItemForm, TABLE_SCROLL } from "@/components/inventory/InventoryUI";
+import { PeriodFilter, PrintReport, TwoStepButton, usePeriod, usePrintMode } from "@/components/ledgers/LedgerUI";
 import { Button, ButtonLink, Card, ErrorNote, PageHeader, Pill, SectionHeading, Spinner, SuccessNote, cn } from "@/components/ui";
 import { usePagedRows } from "@/components/usePagedRows";
 
-type Item = InventoryItem & { notes: string | null };
-
-interface LedgerRow {
-  id: string;
-  entry_date: string;
-  direction: Direction;
-  quantity: number;
-  rate: number | null;
-  reason: string | null;
-  party: string | null;
-  reference_no: string | null;
-  note: string | null;
-  status: InventoryStatus;
-  void_reason: string | null;
-  created_by_email: string | null;
-  voided_by_email: string | null;
-  document_id: string | null;
-  inventory_documents: { doc_no: string; doc_type: DocType } | null;
-}
+type Item = InventoryItem & RecordStamps & { notes: string | null };
 
 interface Loaded {
   item: Item;
   /** Every entry of the item, oldest first. The chosen dates are picked from these. */
-  entries: LedgerRow[];
+  entries: EntryRow[];
 }
 
-const LEDGER_COLUMNS =
-  "id, entry_date, direction, reason, quantity, rate, party, reference_no, note, status, void_reason, created_by_email, voided_by_email, document_id, inventory_documents(doc_no, doc_type)";
-
-const NO_LINES: (LedgerRow & { balance: number })[] = [];
+const NO_LINES: (EntryRow & { balance: number })[] = [];
 const ORDER = ["entry_date", "created_at", "id"];
 
 export default function InventoryItemPage() {
@@ -69,12 +48,13 @@ export default function InventoryItemPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
-  const [voidingId, setVoidingId] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
 
   const fetchData = useCallback(async (): Promise<Loaded | null> => {
     const [itemRes, entries] = await Promise.all([
-      supabase.from("inventory_items").select(`${ITEM_COLUMNS}, notes`).eq("id", id).maybeSingle(),
-      fetchAllPages<LedgerRow>("inventory_entries", LEDGER_COLUMNS, ORDER, (q) => q.eq("item_id", id)),
+      supabase.from("inventory_items").select(`${ITEM_COLUMNS}, notes, created_at, updated_at, created_by_email, updated_by_email`).eq("id", id).maybeSingle(),
+      fetchAllPages<EntryRow>("inventory_entries", ENTRY_COLUMNS, ORDER, (q) => q.eq("item_id", id)),
     ]);
     if (itemRes.error) throw new Error(itemRes.error.message);
     if (!itemRes.data) return null;
@@ -109,7 +89,7 @@ export default function InventoryItemPage() {
     if (!data) return null;
     const { item, entries } = data;
     const from = period.from;
-    const lines: (LedgerRow & { balance: number })[] = [];
+    const lines: (EntryRow & { balance: number })[] = [];
     let before = 0;
     let opening = roundQty(item.opening_qty);
     let balance = opening;
@@ -139,25 +119,25 @@ export default function InventoryItemPage() {
   }, [data, period]);
   const paged = usePagedRows(view?.lines ?? NO_LINES, period);
 
-  async function voidEntry(entryId: string, reason: string) {
-    setError(null);
+  /** After a change: load the item and its entries again. */
+  function changed(message: string) {
+    setNotice(message);
+    setReloads((n) => n + 1);
+  }
+
+  async function setActive(is_active: boolean) {
     setNotice(null);
-    const { data: saved, error: err } = await supabase
-      .from("inventory_entries")
-      .update({ status: "void", void_reason: reason })
-      .eq("id", entryId)
-      .is("document_id", null)
-      .select(LEDGER_COLUMNS)
+    setSaving(true);
+    const { error: err } = await supabase
+      .from("inventory_items")
+      .update({ is_active, updated_at: new Date().toISOString() })
+      .eq("id", id)
+      .select("id")
       .single();
-    clearCache("inventory_entries");
-    if (err) {
-      setError(err.message);
-      return;
-    }
-    setVoidingId(null);
-    setNotice("Entry voided.");
-    const row = saved as unknown as LedgerRow;
-    setData((d) => (d ? { ...d, entries: d.entries.map((e) => (e.id === row.id ? row : e)) } : d));
+    clearInventoryCaches();
+    setSaving(false);
+    if (err) setError(err.message);
+    else changed(is_active ? "Item activated." : "Item deactivated.");
   }
 
   if (!data || !view || !stock) {
@@ -189,7 +169,7 @@ export default function InventoryItemPage() {
         kind: r.status === "void" ? ("void" as const) : undefined,
         cells: [
           dateLabel(r.entry_date),
-          r.reason ?? "",
+          r.reason ? reasonLabel(r.reason) : "",
           r.party ?? "",
           r.reference_no ?? "",
           r.inventory_documents?.doc_no ?? "",
@@ -208,20 +188,31 @@ export default function InventoryItemPage() {
     <>
       <div className="print:hidden">
         <PageHeader title={item.name} description={[categoryLabel(item.category), subTypeLabel(item), `Unit: ${item.unit}`, item.notes].filter(Boolean).join(" · ")}>
-          {!item.is_active ? <Pill>Inactive</Pill> : null}
-          <ButtonLink href="/inventory" variant="ghost">
-            All items
-          </ButtonLink>
-          <EditOnly>
-            <Button
-              onClick={() => {
-                setNotice(null);
-                setEditing(true);
-              }}
-            >
-              Edit item
-            </Button>
-          </EditOnly>
+          <div className="flex flex-wrap items-center gap-2">
+            {!item.is_active ? <Pill>Inactive</Pill> : null}
+            <ButtonLink href="/inventory" variant="ghost">
+              All items
+            </ButtonLink>
+            <Button onClick={() => setShowHistory(true)}>History</Button>
+            <EditOnly>
+              {item.is_active ? (
+                <TwoStepButton label="Deactivate" confirmLabel="Confirm deactivate" disabled={saving} onConfirm={() => void setActive(false)} />
+              ) : (
+                <Button disabled={saving} onClick={() => void setActive(true)}>
+                  Activate
+                </Button>
+              )}
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setNotice(null);
+                  setEditing(true);
+                }}
+              >
+                Edit item
+              </Button>
+            </EditOnly>
+          </div>
         </PageHeader>
 
         {error ? <ErrorNote message={error} /> : null}
@@ -233,17 +224,19 @@ export default function InventoryItemPage() {
             onCancel={() => setEditing(false)}
             onSaved={() => {
               setEditing(false);
-              setNotice("Item saved.");
-              setReloads((n) => n + 1);
+              changed("Item saved.");
             }}
           />
         ) : null}
 
+        <div className="mb-3">
+          <EditedNote record={item} />
+        </div>
         <div className="mb-6 grid grid-cols-2 gap-5 lg:grid-cols-3">
           <Stat label={`Current stock (${item.unit})`} value={qtyText(s.onHand)} hint={isLow(s) ? `Low stock: minimum is ${qtyText(num(s.min_level))}` : undefined} />
           <Stat label="Stock value (PKR)" value={fmtAmt(s.value)} />
           <Stat label="Average rate" value={fmtAmt(s.averageRate)} />
-          <Stat label="Last rate" value={s.lastRate === null ? "—" : fmtAmt(s.lastRate)} />
+          <Stat label="Last rate" value={s.lastRate === null ? "-" : fmtAmt(s.lastRate)} />
           <Stat label={`Opening quantity (${item.unit})`} value={qtyText(item.opening_qty)} />
           <Stat label="Opening rate" value={fmtAmt(item.opening_rate)} />
         </div>
@@ -262,10 +255,10 @@ export default function InventoryItemPage() {
           }
         />
         <Card className="overflow-hidden">
-          <div className="overflow-x-auto">
+          <div className={TABLE_SCROLL}>
             <table className="w-full text-left text-[0.88rem]">
               <thead>
-                <tr className="border-b border-hairline text-[0.78rem] font-medium text-ink-soft">
+                <tr className="text-[0.78rem] text-ink-soft">
                   <th className="px-3 py-3 font-medium">Date</th>
                   <th className="px-3 py-3 font-medium">Reason</th>
                   <th className="px-3 py-3 font-medium">Party</th>
@@ -299,33 +292,24 @@ export default function InventoryItemPage() {
                     <tr key={r.id} className="border-b border-hairline align-top">
                       <td className={cn(cell, "whitespace-nowrap")}>{dateLabel(r.entry_date)}</td>
                       <td className="px-3 py-2">
-                        <span className={cn("text-ink", isVoid && "line-through opacity-60")}>{r.reason || "—"}</span>
+                        <span className={cn("text-ink", isVoid && "line-through opacity-60")}>{reasonLabel(r.reason)}</span>
                         {r.note ? <span className="block text-[0.78rem] text-ink-soft">{r.note}</span> : null}
                         {isVoid ? <span className="block text-[0.78rem] text-danger-ink">{voidedText(r)}</span> : null}
+                        <EditedNote record={r} />
                       </td>
-                      <td className={cell}>{r.party || "—"}</td>
-                      <td className={cell}>{r.reference_no || "—"}</td>
+                      <td className={cell}>{r.party || "-"}</td>
+                      <td className={cell}>{r.reference_no || "-"}</td>
                       <td className="whitespace-nowrap px-3 py-2">
                         <DocumentRef id={r.document_id} doc={r.inventory_documents} />
                       </td>
                       <td className={number}>{r.direction === "in" ? qtyText(num(r.quantity)) : ""}</td>
                       <td className={number}>{r.direction === "out" ? qtyText(num(r.quantity)) : ""}</td>
-                      <td className={number}>{r.rate === null ? "—" : fmtAmt(num(r.rate))}</td>
-                      <td className={number}>{r.rate === null ? "—" : fmtAmt(amountOf(r.quantity, r.rate))}</td>
+                      <td className={number}>{r.rate === null ? "-" : fmtAmt(num(r.rate))}</td>
+                      <td className={number}>{r.rate === null ? "-" : fmtAmt(amountOf(r.quantity, r.rate))}</td>
                       <td className="whitespace-nowrap px-3 py-2 text-right font-semibold tabular-nums text-ink">{isVoid ? "" : qtyText(r.balance)}</td>
                       <td className="whitespace-nowrap px-3 py-2 text-[0.8rem] text-ink-soft">{r.created_by_email || "-"}</td>
-                      <td className="px-3 py-1.5 text-right">
-                        {!isVoid && !r.document_id ? (
-                          <EditOnly>
-                            {voidingId === r.id ? (
-                              <VoidForm label="Confirm void" onVoid={(reason) => voidEntry(r.id, reason)} onCancel={() => setVoidingId(null)} />
-                            ) : (
-                              <Button variant="ghost" className="px-2.5 text-danger-ink" onClick={() => setVoidingId(r.id)}>
-                                Void
-                              </Button>
-                            )}
-                          </EditOnly>
-                        ) : null}
+                      <td className="whitespace-nowrap px-2 py-1">
+                        <EntryActions entry={r} itemName={item.name} onDone={changed} />
                       </td>
                     </tr>
                   );
@@ -348,9 +332,11 @@ export default function InventoryItemPage() {
         {paged.pager}
       </div>
 
+      {showHistory ? <HistoryDialog table="inventory_items" id={item.id} title={item.name} onClose={() => setShowHistory(false)} /> : null}
+
       {printing ? (
       <PrintReport
-        title={`Item ledger — ${item.name}`}
+        title={`Item ledger: ${item.name}`}
         subtitles={[
           pLabel,
           `Unit: ${item.unit}`,
