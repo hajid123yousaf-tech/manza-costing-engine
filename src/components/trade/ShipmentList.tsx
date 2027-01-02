@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { Download } from "lucide-react";
+import { Download, Paperclip } from "lucide-react";
 import { AddOrEdit } from "@/lib/auth";
 import { dateLabel, inPeriod, periodFor, periodLabel, type Period } from "@/lib/ledgers";
 import { downloadReportExcel } from "@/lib/ledgersExcel";
@@ -231,6 +231,7 @@ export function ShipmentList({ direction }: { direction: TradeDirection }) {
                 </span>
                 <span className="mt-1 flex flex-wrap items-center gap-2 text-ink-soft">
                   <StageBadge stage={s.stage} />
+                  <FileCount n={s.trade_files.length} />
                   {s.due_date ? `Due ${dateLabel(s.due_date)}` : null}
                 </span>
               </Link>
@@ -261,7 +262,8 @@ export function ShipmentList({ direction }: { direction: TradeDirection }) {
                       <td className={td}>
                         <Link href={`/trade/shipments/${s.id}`} className="font-medium text-ink hover:underline">
                           {s.shipment_no}
-                        </Link>
+                        </Link>{" "}
+                        <FileCount n={s.trade_files.length} />
                       </td>
                       <td className={cn(td, "text-ink-soft")}>{s.shipment_date ? dateLabel(s.shipment_date) : "-"}</td>
                       <td className="min-w-[10rem] px-4 py-3 text-ink">{s.party_name || "-"}</td>
@@ -286,5 +288,18 @@ export function ShipmentList({ direction }: { direction: TradeDirection }) {
         </>
       )}
     </div>
+  );
+}
+
+/** The number of uploaded files. */
+function FileCount({ n }: { n: number }) {
+  if (n === 0) return null;
+  return (
+    <span
+      className="ml-1 inline-flex items-center gap-0.5 rounded-full bg-canvas px-1.5 py-0.5 text-[0.74rem] text-ink-soft"
+      title={`${n} ${n === 1 ? "file" : "files"}`}
+    >
+      <Paperclip size={12} /> {n}
+    </span>
   );
 }

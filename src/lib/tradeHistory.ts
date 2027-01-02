@@ -71,8 +71,10 @@ const FIELDS: Record<Table, Record<string, string>> = {
     bank_details: "Bank details",
     remarks: "Remarks",
     order_id: "Linked order",
+    inventory_posted_at: "Posted to inventory",
   },
   trade_shipment_lines: {
+    item_id: "Inventory item",
     description: "Description",
     hs_code: "HS code",
     quantity: "Quantity",
@@ -97,6 +99,8 @@ function valueText(field: string, v: unknown): string {
   if (field === "transport_mode") return modeText(text);
   if (field === "due_basis") return DUE_BASES.find((b) => b.value === text)?.label ?? text;
   if (field === "order_id") return "an order";
+  if (field === "item_id") return "an item";
+  if (field === "inventory_posted_at") return dateLabel(text.slice(0, 10));
   return text;
 }
 
@@ -117,7 +121,7 @@ function changesOf(r: AuditRow): HistoryEntry["changes"] {
   const after = r.new_data ?? {};
   return Object.entries(FIELDS[r.table_name])
     .filter(([f]) => JSON.stringify(before[f] ?? null) !== JSON.stringify(after[f] ?? null))
-    .map(([f, field]) => ({ field, from: valueText(f, before[f]), to: valueText(f, after[f]) }));
+    .map(([f, field]) => ({ field, from: valueText(f, before[f]), to: f === "item_id" && before[f] && after[f] ? "another item" : valueText(f, after[f]) }));
 }
 
 /** The history of a shipment with its lines (removed ones too) and payments. */
@@ -136,8 +140,8 @@ export async function loadTradeHistory(shipmentId: string): Promise<TradeHistory
   // The first lines are saved together with the shipment, in one go. Lines added later are an edit.
   const firstLines = shown.find(({ r }) => r.table_name === "trade_shipment_lines" && r.action === "create")?.r.changed_at;
   const edits = shown.filter(
-    ({ r }) =>
-      (r.table_name === "trade_shipments" && r.action === "update") ||
+    ({ r, changes }) =>
+      (r.table_name === "trade_shipments" && r.action === "update" && changes.some((c) => c.field !== FIELDS.trade_shipments.inventory_posted_at)) ||
       (r.table_name === "trade_shipment_lines" && !(r.action === "create" && r.changed_at === firstLines)),
   );
   const last = edits[edits.length - 1]?.r;

@@ -16,7 +16,7 @@ import {
   type RecordStamps,
   type VoidStamps,
 } from "@/lib/inventory";
-import { Dialog, HistoryDialog, SearchSelect, VoidDialog, itemOption } from "@/components/inventory/InventoryUI";
+import { Dialog, HistoryDialog, ManagedNote, SearchSelect, VoidDialog, itemOption } from "@/components/inventory/InventoryUI";
 import { Button, ErrorNote, Field, Spinner } from "@/components/ui";
 
 /** A stock entry as the entries list and the item ledger show it. */
@@ -32,12 +32,14 @@ export interface EntryRow extends RecordStamps, VoidStamps {
   reference_no: string | null;
   note: string | null;
   document_id: string | null;
+  /** Set when an import or export shipment posted it. Its number is then the reference. */
+  shipment_id: string | null;
   inventory_documents: { doc_no: string; doc_type: DocType } | null;
 }
 
 export const ENTRY_COLUMNS =
   "id, item_id, entry_date, direction, reason, quantity, rate, party, reference_no, note, status, void_reason, voided_by_email, voided_at, " +
-  "created_at, updated_at, created_by_email, updated_by_email, document_id, inventory_documents(doc_no, doc_type)";
+  "created_at, updated_at, created_by_email, updated_by_email, document_id, shipment_id, inventory_documents(doc_no, doc_type)";
 
 /** Changes one manual entry. Returns an error message, or null when it was saved. */
 async function changeEntry(id: string, patch: Record<string, unknown>): Promise<string | null> {
@@ -48,6 +50,7 @@ async function changeEntry(id: string, patch: Record<string, unknown>): Promise<
         .update({ ...patch, updated_at: new Date().toISOString() })
         .eq("id", id)
         .is("document_id", null)
+        .is("shipment_id", null)
         .select("id"),
     );
     return saved.length ? null : "The entry could not be changed.";
@@ -60,7 +63,7 @@ async function changeEntry(id: string, patch: Record<string, unknown>): Promise<
 
 /**
  * Edit, Void, Restore and History for one entry. Lines of a document are changed
- * on the document, so they only get History.
+ * on the document, and entries of a shipment on the shipment, so they only get History.
  */
 export function EntryActions({ entry, itemName, onDone }: { entry: EntryRow; itemName: string; onDone: (message: string) => void }) {
   const { can } = useAuth();
@@ -68,7 +71,7 @@ export function EntryActions({ entry, itemName, onDone }: { entry: EntryRow; ite
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const close = () => setOpen(null);
-  const canEdit = !entry.document_id && can("inventory", "edit");
+  const canEdit = !entry.document_id && !entry.shipment_id && can("inventory", "edit");
   const small = "px-2.5 py-1 text-[0.84rem]";
 
   async function restore() {
@@ -80,7 +83,12 @@ export function EntryActions({ entry, itemName, onDone }: { entry: EntryRow; ite
   }
 
   return (
-    <div className="flex justify-end">
+    <div className="flex items-center justify-end">
+      {entry.shipment_id ? (
+        <span className="w-[11rem] whitespace-normal leading-snug">
+          <ManagedNote id={entry.shipment_id} no={entry.reference_no} status={entry.status} />
+        </span>
+      ) : null}
       {canEdit && entry.status === "posted" ? (
         <>
           <Button variant="ghost" className={small} onClick={() => setOpen("edit")}>

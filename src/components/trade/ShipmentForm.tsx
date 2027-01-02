@@ -7,7 +7,7 @@ import { useAuth } from "@/lib/auth";
 import { loadExchangeRates, rowsOf, type RateRow } from "@/lib/dataCache";
 import { supabase } from "@/lib/supabase";
 import { dateLabel, fmtAmt, num } from "@/lib/ledgers";
-import { qtyText } from "@/lib/inventory";
+import { loadItemNames, qtyText, subTypeLabel, type NamedItem } from "@/lib/inventory";
 import type { Order, OrderItem } from "@/lib/orders";
 import {
   COSTS,
@@ -39,6 +39,7 @@ import {
   type TransportMode,
 } from "@/lib/trade";
 import { Dialog, SearchSelect } from "@/components/inventory/InventoryUI";
+import { NewItemDialog } from "@/components/trade/NewItemDialog";
 import { PartyDialog, Problem, money } from "@/components/trade/TradeUI";
 import { Button, Card, ErrorNote, Field, SectionHeading, Spinner, cn } from "@/components/ui";
 
@@ -71,10 +72,13 @@ interface Line extends Record<LineKey, string> {
   key: number;
   /** The saved line; missing for a line that is not saved yet. */
   id?: string;
+  /** The inventory item, blank when the line has none. */
+  item_id: string;
 }
 
 const emptyLine = (key: number): Line => ({
   key,
+  item_id: "",
   description: "",
   hs_code: "",
   quantity: "",
@@ -88,13 +92,13 @@ const emptyLine = (key: number): Line => ({
 });
 
 /** A new line nobody typed in. It is not saved. */
-const isBlank = (l: Line) => !l.id && [...LINE_TEXTS, ...LINE_NUMBERS].every((k) => k === "unit" || !l[k].trim());
+const isBlank = (l: Line) => !l.id && !l.item_id && [...LINE_TEXTS, ...LINE_NUMBERS].every((k) => k === "unit" || !l[k].trim());
 
 /** Zero shows as an empty field. */
 const numberText = (n: number) => (num(n) === 0 ? "" : String(num(n)));
 
 function toLine(l: ShipmentLine, key: number, withId: boolean): Line {
-  const line = emptyLine(key);
+  const line = { ...emptyLine(key), item_id: l.item_id ?? "" };
   for (const k of LINE_TEXTS) line[k] = l[k] ?? "";
   for (const k of LINE_NUMBERS) line[k] = numberText(l[k]);
   return withId ? { ...line, id: l.id } : line;
@@ -149,7 +153,7 @@ function toRow(f: FormState, direction: TradeDirection) {
 }
 
 function toLineRow(l: Line, index: number) {
-  const row: Record<string, unknown> = { line_no: index + 1 };
+  const row: Record<string, unknown> = { line_no: index + 1, item_id: l.item_id || null };
   for (const k of LINE_TEXTS) row[k] = k === "description" || k === "unit" ? l[k].trim() : orNull(l[k]);
   for (const k of LINE_NUMBERS) row[k] = Number(l[k] || 0);
   return row;
@@ -165,6 +169,8 @@ interface Refs {
   parties: TradeParty[];
   rates: RateRow[];
   orders: OrderOption[];
+  /** Active items, with any other item the lines use. Empty when the user can read none. */
+  items: NamedItem[];
   bankDetails: string;
   /** What could not be loaded. The form works without it. */
   warning: string | null;
@@ -204,9 +210,10 @@ export function ShipmentForm(props: FormProps) {
   useEffect(() => {
     let current = true;
     void (async () => {
-      const [parties, rates, orders, last] = await Promise.allSettled([
+      const [parties, rates, items, orders, last] = await Promise.allSettled([
         loadParties(),
         loadExchangeRates(),
+        loadItemNames(),
         seesOrders
           ? rowsOf<OrderOption>(
               supabase.from("orders").select("id, order_no, customer_name").neq("status", "Cancelled").order("order_date", { ascending: false }).limit(1000),
@@ -227,13 +234,18 @@ export function ShipmentForm(props: FormProps) {
       ]);
       if (!current) return;
       if (parties.status === "rejected") return setError(errorText(parties.reason, "Could not load the parties"));
-      const failed = [rates, orders, last].find((r) => r.status === "rejected");
+      const failed = [rates, items, orders, last].find((r) => r.status === "rejected");
       const list = orders.status === "fulfilled" ? orders.value : [];
       // An order that is no longer in the list stays on the shipment it is on.
       const linked = (existing ?? copyFrom)?.shipment;
+      // The same goes for an item that is no longer active.
+      const active = items.status === "fulfilled" ? items.value : [];
+      const used = new Map(((existing ?? copyFrom)?.lines ?? []).flatMap((l) => (l.inventory_items ? [[l.inventory_items.id, l.inventory_items]] : [])));
+      for (const i of active) used.delete(i.id);
       setRefs({
         parties: parties.value,
         rates: rates.status === "fulfilled" ? rates.value : [],
+        items: [...active, ...used.values()],
         orders:
           linked?.order_id && linked.orders && !list.some((o) => o.id === linked.order_id)
             ? [...list, { id: linked.order_id, order_no: linked.orders.order_no, customer_name: "" }]
@@ -313,6 +325,10 @@ function FormBody({
 }: FormProps & { refs: Refs; seesOrders: boolean }) {
   const info = DIRECTIONS[direction];
   const isImport = direction === "import";
+  const { can } = useAuth();
+  const canCreateItems = can("inventory", "edit");
+  /** The database refuses any change to the lines while the shipment is in the stock. */
+  const locked = !!existing?.shipment.inventory_doc_id;
   const source = existing ?? copyFrom;
   /** What the form started with: the saved values on an edit. */
   const [start] = useState(() => ({
@@ -327,6 +343,9 @@ function FormBody({
   const [terms, setTerms] = useState(() => termOf(start.form));
   const [parties, setParties] = useState(refs.parties);
   const [addingParty, setAddingParty] = useState(false);
+  const [items, setItems] = useState(refs.items);
+  /** The line a new inventory item is created for. */
+  const [addingItemTo, setAddingItemTo] = useState<number | null>(null);
   /** Problems show after the first try to save. */
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -378,6 +397,16 @@ function FormBody({
     setLines((list) => [...list, emptyLine(nextKey)]);
     setFocusKey(nextKey);
     setNextKey(nextKey + 1);
+  }
+
+  function chooseItem(key: number, item: NamedItem | undefined) {
+    setLines((list) =>
+      list.map((l) => {
+        if (l.key !== key) return l;
+        const fill = item && !l.description.trim() ? { description: item.name, unit: item.unit } : {};
+        return { ...l, item_id: item?.id ?? "", ...fill };
+      }),
+    );
   }
 
   function duplicateLine(line: Line) {
@@ -631,10 +660,19 @@ function FormBody({
           <FormSection
             id="items"
             title="Items"
-            action={seesOrders && form.order_id ? <Button onClick={() => void loadOrderLines()}>Load lines from order</Button> : undefined}
+            action={seesOrders && form.order_id && !locked ? <Button onClick={() => void loadOrderLines()}>Load lines from order</Button> : undefined}
           >
+            {locked ? (
+              <p className="mb-3 rounded-xl border border-hairline bg-draft-bg px-4 py-2.5 text-[0.88rem] font-medium text-draft-ink">
+                Unpost from inventory to change the lines
+              </p>
+            ) : null}
             {orderNote ? <p className="mb-3 text-[0.86rem] text-ink-soft">{orderNote}</p> : null}
             <LinesTable
+              locked={locked}
+              items={items.length > 0 || canCreateItems ? items : null}
+              onItem={chooseItem}
+              onCreateItem={canCreateItems ? setAddingItemTo : undefined}
               lines={lines}
               currency={form.currency}
               focusKey={focusKey}
@@ -647,9 +685,11 @@ function FormBody({
               unit={unit}
             />
             {shownProblem("lines")}
-            <Button className="mt-4" onClick={addLine}>
-              <Plus size={16} /> Add line
-            </Button>
+            {locked ? null : (
+              <Button className="mt-4" onClick={addLine}>
+                <Plus size={16} /> Add line
+              </Button>
+            )}
           </FormSection>
 
           <FormSection id="documents" title="Documents and customs">
@@ -813,6 +853,16 @@ function FormBody({
           }}
         />
       ) : null}
+      {addingItemTo !== null ? (
+        <NewItemDialog
+          onClose={() => setAddingItemTo(null)}
+          onSaved={(item) => {
+            setItems((list) => [...list, item].sort((a, b) => a.name.localeCompare(b.name)));
+            chooseItem(addingItemTo, item);
+            setAddingItemTo(null);
+          }}
+        />
+      ) : null}
       {leaveDialog}
     </>
   );
@@ -846,6 +896,10 @@ const COLUMNS: { key: LineKey | "amount"; label: string; width: string; number?:
 ];
 
 function LinesTable({
+  locked,
+  items,
+  onItem,
+  onCreateItem,
   lines,
   currency,
   focusKey,
@@ -857,6 +911,13 @@ function LinesTable({
   totals,
   unit,
 }: {
+  /** Read only. */
+  locked: boolean;
+  /** Null hides the inventory item column. */
+  items: NamedItem[] | null;
+  onItem: (key: number, item: NamedItem | undefined) => void;
+  /** Left out when the user may not create items. */
+  onCreateItem?: (key: number) => void;
   lines: Line[];
   currency: string;
   focusKey: number | null;
@@ -879,12 +940,20 @@ function LinesTable({
     gross_weight: qtyText(totals.gross_weight),
     cbm: qtyText(totals.cbm),
   };
+  const itemOptions = useMemo(
+    () => [
+      { id: "", label: "No item" },
+      ...(items ?? []).map((i) => ({ id: i.id, label: i.name, badge: subTypeLabel(i), hint: i.unit })),
+    ],
+    [items],
+  );
   return (
-    <div className="overflow-x-auto">
+    <fieldset disabled={locked} className={cn("min-w-0 overflow-x-auto", locked && "opacity-75")}>
       <table className="w-full text-left text-[0.86rem]">
         <thead>
           <tr className="border-b border-hairline text-[0.78rem] text-ink-soft">
             <th className="px-1.5 py-2 font-medium">No</th>
+            {items ? <th className="min-w-[12rem] px-1.5 py-2 font-medium">Inventory item</th> : null}
             {COLUMNS.map((c) => (
               <th key={c.key} className={cn("px-1.5 py-2 font-medium", c.width, c.number && "text-right")}>
                 {c.label}
@@ -899,6 +968,20 @@ function LinesTable({
             return (
               <tr key={l.key} className="align-top">
                 <td className="px-1.5 py-3 text-ink-soft">{i + 1}</td>
+                {items ? (
+                  <td className="px-1 py-1.5">
+                    <SearchSelect
+                      floating
+                      options={itemOptions}
+                      value={l.item_id}
+                      onChange={(id) => onItem(l.key, items.find((x) => x.id === id))}
+                      label={`Line ${i + 1} inventory item`}
+                      placeholder="No item"
+                      action={onCreateItem ? { label: "Create new item", onSelect: () => onCreateItem(l.key) } : undefined}
+                      note={onCreateItem ? undefined : "Ask an inventory editor to create the item"}
+                    />
+                  </td>
+                ) : null}
                 {COLUMNS.map((c) =>
                   c.key === "amount" ? (
                     <td key={c.key} className="whitespace-nowrap px-1.5 py-3 text-right tabular-nums text-ink">
@@ -935,6 +1018,7 @@ function LinesTable({
         <tfoot>
           <tr className="border-t border-hairline bg-canvas font-semibold text-ink">
             <td />
+            {items ? <td /> : null}
             {COLUMNS.map((c) => (
               <td key={c.key} className={cn("whitespace-nowrap px-1.5 py-2.5", c.number && "text-right tabular-nums")}>
                 {sums[c.key]}
@@ -944,7 +1028,7 @@ function LinesTable({
           </tr>
         </tfoot>
       </table>
-    </div>
+    </fieldset>
   );
 }
 

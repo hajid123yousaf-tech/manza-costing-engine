@@ -7,7 +7,7 @@ import { supabase } from "@/lib/supabase";
 import { dateLabel, fmtAmt, num, periodFor, voidedText, type Period } from "@/lib/ledgers";
 import { CATEGORIES, amountOf, loadItems, qtyText, reasonLabel, type Category, type Direction, type InventoryItem } from "@/lib/inventory";
 import { ENTRY_COLUMNS, EntryActions, type EntryRow } from "@/components/inventory/EntryActions";
-import { DocumentRef, EditedNote, Pager, TABLE_SCROLL } from "@/components/inventory/InventoryUI";
+import { DocumentRef, EditedNote, Pager, ShipmentBadge, TABLE_SCROLL } from "@/components/inventory/InventoryUI";
 import { PeriodFilter } from "@/components/ledgers/LedgerUI";
 import { ButtonLink, Card, ErrorNote, PageHeader, Pill, Spinner, SuccessNote, cn } from "@/components/ui";
 
@@ -188,7 +188,10 @@ export default function InventoryEntriesPage() {
                         <td className="px-3 py-2">
                           <Pill tone={r.direction === "in" ? "mint" : "neutral"}>{r.direction === "in" ? "In" : "Out"}</Pill>
                         </td>
-                        <td className={cell}>{reasonLabel(r.reason)}</td>
+                        <td className="px-3 py-2 text-ink-soft">
+                          <span className={cn("block", isVoid && "line-through opacity-60")}>{reasonLabel(r.reason)}</span>
+                          <ShipmentBadge id={r.shipment_id} no={r.reference_no} direction={r.direction} />
+                        </td>
                         <td className={cell}>{r.party || "-"}</td>
                         <td className={cell}>{r.reference_no || "-"}</td>
                         <td className="whitespace-nowrap px-3 py-2">

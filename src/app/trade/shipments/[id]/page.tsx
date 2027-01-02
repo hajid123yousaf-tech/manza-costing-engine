@@ -34,15 +34,18 @@ import {
 import { loadTradeHistory, type TradeHistory } from "@/lib/tradeHistory";
 import { usePrintMode } from "@/components/ledgers/LedgerUI";
 import { Dialog, StatusPill, TABLE_SCROLL, Tabs, VoidDialog } from "@/components/inventory/InventoryUI";
+import { DocumentChecklist } from "@/components/trade/ShipmentFiles";
+import { InventoryTab } from "@/components/trade/ShipmentInventory";
 import { ShipmentPrint, type TradePrint } from "@/components/trade/ShipmentPrints";
 import { Details, PaymentBadge, money } from "@/components/trade/TradeUI";
 import { Button, ButtonLink, Card, ErrorNote, Field, PageHeader, Pill, Spinner, SuccessNote, cn } from "@/components/ui";
 
 const SAVED_MESSAGES: Record<string, string> = { new: "Shipment saved.", edit: "Changes saved." };
 
-type Tab = "items" | "documents" | "payments" | "history";
+type Tab = "items" | "inventory" | "documents" | "payments" | "history";
 const TABS: { value: Tab; label: string }[] = [
   { value: "items", label: "Items" },
+  { value: "inventory", label: "Inventory" },
   { value: "documents", label: "Documents" },
   { value: "payments", label: "Payments" },
   { value: "history", label: "History" },
@@ -161,7 +164,12 @@ export default function ShipmentPage() {
             ) : null}
             {canEdit && posted ? (
               <>
-                <Button variant="danger" disabled={busy} onClick={() => setDialog({ kind: "void" })}>
+                <Button
+                  variant="danger"
+                  disabled={busy || !!s.inventory_doc_id}
+                  title={s.inventory_doc_id ? "Unpost this shipment from inventory before voiding it" : undefined}
+                  onClick={() => setDialog({ kind: "void" })}
+                >
                   Void
                 </Button>
                 <ButtonLink href={`/trade/shipments/${id}/edit`} variant="primary">
@@ -221,7 +229,16 @@ export default function ShipmentPage() {
           <Tabs tabs={TABS} value={tab} onChange={setTab} />
         </div>
         {tab === "items" ? <ItemsTab shipment={s} lines={lines} /> : null}
-        {tab === "documents" ? <DocumentsTab shipment={s} lines={lines} onPrint={print} /> : null}
+        {tab === "inventory" ? (
+          <InventoryTab
+            data={data}
+            onChanged={load}
+            onSetReceived={
+              canEdit && posted ? () => void changeHere("trade_shipments", id, { stage: "received" }, "Stage changed to Received.") : undefined
+            }
+          />
+        ) : null}
+        {tab === "documents" ? <DocumentsTab data={data} onPrint={print} onChanged={load} /> : null}
         {tab === "payments" ? (
           <PaymentsTab
             shipment={s}
@@ -396,40 +413,15 @@ function ItemsTab({ shipment: s, lines }: { shipment: Shipment; lines: ShipmentL
 
 /* ---------- Documents ---------- */
 
-function DocumentsTab({ shipment: s, lines, onPrint }: { shipment: Shipment; lines: ShipmentLine[]; onPrint: (p: TradePrint) => void }) {
+function DocumentsTab({ data, onPrint, onChanged }: { data: LoadedShipment; onPrint: (p: TradePrint) => void; onChanged: () => Promise<void> }) {
+  const s = data.shipment;
   const isExport = s.direction === "export";
-  const checks = isExport
-    ? [
-        { label: "Commercial invoice", done: !!s.invoice_no, detail: s.invoice_no },
-        { label: "Packing list", done: lines.some((l) => num(l.cartons) > 0), detail: `${qtyText(num(s.total_cartons))} cartons` },
-        { label: "Bill of lading", done: !!s.bl_no, detail: s.bl_no },
-        { label: "GD", done: !!s.gd_no, detail: s.gd_no },
-        ...(s.lc_no ? [{ label: "LC", done: true, detail: s.lc_no }] : []),
-      ]
-    : [
-        { label: "Bill of lading", done: !!s.bl_no, detail: s.bl_no },
-        { label: "GD", done: !!s.gd_no, detail: s.gd_no },
-        { label: "Invoice", done: !!s.invoice_no, detail: s.invoice_no },
-      ];
   const date = (iso: string | null) => (iso ? dateLabel(iso) : null);
   const landed = landedCost(s);
   return (
     <div className="space-y-5">
       <Card className="p-5">
-        <ul className="divide-y divide-hairline">
-          {checks.map((c) => (
-            <li key={c.label} className="flex items-center justify-between gap-3 py-2.5 text-[0.9rem]">
-              <span className="text-ink">{c.label}</span>
-              {c.done ? (
-                <span className="flex items-center gap-1.5 font-medium text-[#15803d]">
-                  {c.detail} <Check size={17} aria-label="Done" />
-                </span>
-              ) : (
-                <span className="text-ink-soft">Pending</span>
-              )}
-            </li>
-          ))}
-        </ul>
+        <DocumentChecklist data={data} onChanged={onChanged} />
         <div className="mt-4 flex flex-wrap gap-2">
           {isExport ? (
             <>

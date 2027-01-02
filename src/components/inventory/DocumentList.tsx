@@ -15,7 +15,7 @@ import {
   type GateSupplier,
   type InventoryStatus,
 } from "@/lib/inventory";
-import { Pager, StatusPill, TABLE_SCROLL } from "@/components/inventory/InventoryUI";
+import { Pager, ShipmentBadge, StatusPill, TABLE_SCROLL } from "@/components/inventory/InventoryUI";
 import { PeriodFilter } from "@/components/ledgers/LedgerUI";
 import { ButtonLink, Card, EmptyState, ErrorNote, PageHeader, Spinner } from "@/components/ui";
 
@@ -30,7 +30,8 @@ interface DocumentRow {
   vehicle_no: string | null;
   status: InventoryStatus;
   created_by_email: string | null;
-  inventory_entries: { quantity: number; status: InventoryStatus; inventory_items: { unit: string } }[];
+  shipment_id: string | null;
+  inventory_entries: { quantity: number; reference_no: string | null; status: InventoryStatus; inventory_items: { unit: string } }[];
 }
 
 interface Filters {
@@ -49,6 +50,9 @@ function lineTotals(d: DocumentRow): { count: string; quantity: string } {
   for (const l of lines) byUnit.set(l.inventory_items.unit, (byUnit.get(l.inventory_items.unit) ?? 0) + num(l.quantity));
   return { count: String(lines.length), quantity: [...byUnit].map(([unit, n]) => `${qtyText(roundQty(n))} ${unit}`).join(", ") };
 }
+
+/** The lines of a shipment's document carry the shipment number as their reference. */
+const shipmentNo = (d: DocumentRow) => d.inventory_entries[0]?.reference_no ?? null;
 
 /** "contains" for an or() filter: the text is quoted, and its own wildcards are escaped. */
 function contains(text: string): string {
@@ -93,7 +97,7 @@ export function DocumentList({ kind }: { kind: DocKind }) {
       let q = supabase
         .from("inventory_documents")
         .select(
-          "id, doc_no, doc_date, supplier_name, destination, vehicle_no, status, created_by_email, inventory_entries(quantity, status, inventory_items(unit))",
+          "id, doc_no, doc_date, supplier_name, destination, vehicle_no, status, created_by_email, shipment_id, inventory_entries(quantity, reference_no, status, inventory_items(unit))",
           { count: "exact" },
         )
         .eq("doc_type", info.type)
@@ -187,21 +191,24 @@ export function DocumentList({ kind }: { kind: DocKind }) {
             {result.rows.map((d) => {
               const t = lineTotals(d);
               return (
-                <Link key={d.id} href={`/inventory/documents/${d.id}`} className="block rounded-2xl border border-hairline bg-surface p-4 text-[0.88rem]">
-                  <span className="mb-1 flex items-center justify-between gap-3">
-                    <span className="text-[1rem] font-semibold text-ink">{d.doc_no}</span>
-                    <StatusPill status={d.status} />
-                  </span>
-                  <span className="block text-ink">{partyOf(d)}</span>
-                  <span className="block text-ink-soft">
-                    {dateLabel(d.doc_date)}
-                    {d.vehicle_no ? `, vehicle ${d.vehicle_no}` : ""}
-                  </span>
-                  <span className="block text-ink-soft">
-                    Items: {t.count}, quantity: {t.quantity}
-                  </span>
-                  <span className="block break-all text-[0.8rem] text-ink-soft">By {d.created_by_email || "-"}</span>
-                </Link>
+                <Card key={d.id} className="p-4 text-[0.88rem]">
+                  <Link href={`/inventory/documents/${d.id}`} className="block">
+                    <span className="mb-1 flex items-center justify-between gap-3">
+                      <span className="text-[1rem] font-semibold text-ink">{d.doc_no}</span>
+                      <StatusPill status={d.status} />
+                    </span>
+                    <span className="block text-ink">{partyOf(d)}</span>
+                    <span className="block text-ink-soft">
+                      {dateLabel(d.doc_date)}
+                      {d.vehicle_no ? `, vehicle ${d.vehicle_no}` : ""}
+                    </span>
+                    <span className="block text-ink-soft">
+                      Items: {t.count}, quantity: {t.quantity}
+                    </span>
+                    <span className="block break-all text-[0.8rem] text-ink-soft">By {d.created_by_email || "-"}</span>
+                  </Link>
+                  <ShipmentBadge id={d.shipment_id} no={shipmentNo(d)} direction={info.direction} />
+                </Card>
               );
             })}
           </div>
@@ -229,6 +236,9 @@ export function DocumentList({ kind }: { kind: DocKind }) {
                           <Link href={`/inventory/documents/${d.id}`} className="font-medium text-ink hover:underline">
                             {d.doc_no}
                           </Link>
+                          <span className="block">
+                            <ShipmentBadge id={d.shipment_id} no={shipmentNo(d)} direction={info.direction} />
+                          </span>
                         </td>
                         <td className="whitespace-nowrap px-4 py-3 text-ink-soft">{dateLabel(d.doc_date)}</td>
                         <td className="px-4 py-3 text-ink">{partyOf(d)}</td>

@@ -6,7 +6,7 @@ import { supabase } from "@/lib/supabase";
 import { ADD_MODULES, MODULES, cleanPermissions, useAuth, type Level, type ModuleKey, type Permissions, type Role, type UserRoleRow } from "@/lib/auth";
 import { Button, Card, ErrorNote, Field, PageHeader, SectionHeading, Spinner, SuccessNote } from "@/components/ui";
 
-type Preset = "owner" | "staff" | "payroll" | "view" | "gatepass" | "store" | "custom";
+type Preset = "owner" | "staff" | "payroll" | "view" | "gatepass" | "store" | "trade" | "custom";
 
 const everything = (level: Level): Permissions => Object.fromEntries(MODULES.map((m) => [m.key, level]));
 
@@ -22,6 +22,7 @@ const PRESETS: { value: Preset; label: string; permissions?: Permissions }[] = [
     label: "Store keeper",
     permissions: { inventory: "edit", inventory_gatepass: "edit", inventory_utilization: "edit" },
   },
+  { value: "trade", label: "Trade clerk", permissions: { trade: "add" } },
   { value: "custom", label: "Custom" },
 ];
 

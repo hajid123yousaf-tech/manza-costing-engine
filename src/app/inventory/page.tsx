@@ -20,7 +20,7 @@ import {
   type Category,
   type StockItem,
 } from "@/lib/inventory";
-import { ItemForm, TABLE_SCROLL, Tabs } from "@/components/inventory/InventoryUI";
+import { ImportedBadge, ItemForm, TABLE_SCROLL, Tabs } from "@/components/inventory/InventoryUI";
 import { Button, ButtonLink, Card, ErrorNote, PageHeader, Pill, Spinner, SuccessNote, cn } from "@/components/ui";
 import { usePagedRows } from "@/components/usePagedRows";
 
@@ -37,6 +37,7 @@ export default function InventoryPage() {
   const [tab, setTab] = useState<Category | "all">("all");
   /** A type within the chosen category. */
   const [subType, setSubType] = useState("all");
+  const [onlyImported, setOnlyImported] = useState(false);
   const [search, setSearch] = useState("");
   const [showInactive, setShowInactive] = useState(false);
 
@@ -95,10 +96,10 @@ export default function InventoryPage() {
 
   const q = search.trim().toLowerCase();
   const shown = useMemo(
-    () => (items ?? []).filter((i) => (tab === "all" || i.category === tab) && (subType === "all" || i.sub_type === subType) && (!q || i.name.toLowerCase().includes(q))),
-    [items, tab, subType, q],
+    () => (items ?? []).filter((i) => (tab === "all" || i.category === tab) && (subType === "all" || i.sub_type === subType) && (!onlyImported || i.imported) && (!q || i.name.toLowerCase().includes(q))),
+    [items, tab, subType, onlyImported, q],
   );
-  const paged = usePagedRows(shown, `${tab}|${subType}|${q}|${showInactive}`);
+  const paged = usePagedRows(shown, `${tab}|${subType}|${onlyImported}|${q}|${showInactive}`);
 
   return (
     <div>
@@ -199,24 +200,14 @@ export default function InventoryPage() {
               <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} />
               Show inactive
             </label>
-            {types.length > 0 ? (
-              <div className="flex w-full flex-wrap gap-1.5">
-                {[{ value: "all", label: "All" }, ...types].map((t) => (
-                  <button
-                    key={t.value}
-                    type="button"
-                    aria-pressed={subType === t.value}
-                    onClick={() => setSubType(t.value)}
-                    className={cn(
-                      "rounded-full border px-2.5 py-1 text-[0.78rem] font-medium transition-colors",
-                      subType === t.value ? "border-ink bg-ink text-white" : "border-hairline bg-surface text-ink-soft hover:text-ink",
-                    )}
-                  >
-                    {t.label}
-                  </button>
-                ))}
-              </div>
-            ) : null}
+            <div className="flex w-full flex-wrap gap-1.5">
+              {types.length > 0
+                ? [{ value: "all", label: "All" }, ...types].map((t) => (
+                    <Chip key={t.value} label={t.label} on={subType === t.value} onClick={() => setSubType(t.value)} />
+                  ))
+                : null}
+              <Chip label="Imported" on={onlyImported} onClick={() => setOnlyImported((on) => !on)} />
+            </div>
           </div>
 
           <Card className="overflow-hidden">
@@ -244,6 +235,11 @@ export default function InventoryPage() {
                           <Link href={`/inventory/items/${i.id}`} className="font-medium text-ink hover:underline">
                             {i.name}
                           </Link>
+                          {i.imported ? (
+                            <span className="ml-2">
+                              <ImportedBadge />
+                            </span>
+                          ) : null}
                         </td>
                         <td className="px-4 py-2.5 text-ink-soft">{categoryLabel(i.category)}</td>
                         <td className="px-4 py-2.5 text-ink-soft">{subTypeLabel(i) ?? "-"}</td>
@@ -283,6 +279,22 @@ export default function InventoryPage() {
         </>
       )}
     </div>
+  );
+}
+
+function Chip({ label, on, onClick }: { label: string; on: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      onClick={onClick}
+      className={cn(
+        "rounded-full border px-2.5 py-1 text-[0.78rem] font-medium transition-colors",
+        on ? "border-ink bg-ink text-white" : "border-hairline bg-surface text-ink-soft hover:text-ink",
+      )}
+    >
+      {label}
+    </button>
   );
 }
 

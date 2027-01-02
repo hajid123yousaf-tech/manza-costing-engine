@@ -47,6 +47,7 @@ import {
 } from "@/lib/ledgers";
 import { fetchAllPages, fetchLedgerData, type LedgerData } from "@/lib/ledgersData";
 import { ORDER_STATUSES, isOpenOrder, type Order } from "@/lib/orders";
+import { balancesOf, invoicedOf, loadShipments, tradeSummary, type ShipmentRow, type Sums } from "@/lib/trade";
 import type { AttendanceRecord, CostSheet } from "@/lib/types";
 import { StatusPill } from "@/components/inventory/InventoryUI";
 import { ButtonLink, Card, PageHeader, Pill, SectionHeading, SerialBadge, StatusBadge, cn } from "@/components/ui";
@@ -61,6 +62,7 @@ interface HomeData {
   stock: StockItem[];
   monthDocuments: Awaited<ReturnType<typeof loadGateCounts>>;
   recentDocuments: RecentDocument[];
+  trade: ShipmentRow[];
   orders: OrderRow[];
   sheets: { count: number; recent: SheetRow[] };
   attendance: { marked: number; present: number; absent: number };
@@ -163,6 +165,9 @@ function partyOf(v: LedgerVoucher, data: LedgerData, L: Lookups): string {
   return v.description || "-";
 }
 
+/** One amount per currency, each on its own line. */
+const sumsText = (sums: Sums) => sums.map((x) => `${x.currency} ${fmtAmt(x.amount)}`).join("\n") || "0.00";
+
 const plural = (n: number, one: string, many: string) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 
 /* ---------- Page ---------- */
@@ -176,6 +181,7 @@ export default function HomePage() {
     stock: can("inventory", "view"),
     gate: can("inventory_gatepass", "view"),
     utilization: can("inventory_utilization", "view"),
+    trade: can("trade", "view"),
     orders: can("orders", "view"),
     costing: can("costing", "view"),
     attendance: can("attendance", "view"),
@@ -202,6 +208,7 @@ export default function HomePage() {
       run(can("inventory", "view"), "stock", () => loadStockItems()),
       run(can("inventory", "view") && documentTypes.length > 0, "monthDocuments", loadGateCounts),
       run(documentTypes.length > 0, "recentDocuments", () => loadRecentDocuments(documentTypes)),
+      run(can("trade", "view"), "trade", loadShipments),
       run(can("orders", "view"), "orders", loadOrders),
       run(can("costing", "view"), "sheets", loadSheets),
       run(can("attendance", "view"), "attendance", loadAttendance),
@@ -217,6 +224,8 @@ export default function HomePage() {
   /** The same result for a section that shows the worked out figures. */
   const ledgerState: Loaded<NonNullable<typeof ledgers>> | undefined = ledgers ? { value: ledgers } : home.ledgers && "failed" in home.ledgers ? home.ledgers : undefined;
   const lowStock = valueOf(home.stock)?.filter(isLow) ?? [];
+  const shipments = valueOf(home.trade);
+  const trade = useMemo(() => (shipments ? tradeSummary(shipments) : undefined), [shipments]);
   const today = todayIso();
   const lateOrders = valueOf(home.orders)?.filter((o) => isOpenOrder(o) && !!o.delivery_date && o.delivery_date < today) ?? [];
 
@@ -230,6 +239,8 @@ export default function HomePage() {
     })),
     { label: "Stock In", href: "/inventory/entries/new?direction=in", module: "inventory", level: "add" },
     { label: "Stock Out", href: "/inventory/entries/new?direction=out", module: "inventory", level: "add" },
+    { label: "New Export", href: "/trade/shipments/new?type=export", module: "trade", level: "add" },
+    { label: "New Import", href: "/trade/shipments/new?type=import", module: "trade", level: "add" },
     { label: "New cost sheet", href: "/costing-hub/sheets/new", module: "costing", level: "edit" },
     { label: "Mark attendance", href: "/attendance-salary/attendance", module: "attendance", level: "edit" },
   ];
@@ -248,8 +259,16 @@ export default function HomePage() {
       href: "/ledgers/ageing",
     },
     { count: lateOrders.length, text: plural(lateOrders.length, "order is", "orders are") + " past the delivery date and not delivered", href: "/orders" },
+    { count: trade?.overdue.length ?? 0, text: plural(trade?.overdue.length ?? 0, "export payment is", "export payments are") + " overdue", href: "/trade/exports" },
+    {
+      count: trade?.importsOverdue.length ?? 0,
+      text: plural(trade?.importsOverdue.length ?? 0, "import payment is", "import payments are") + " past due",
+      href: "/trade/imports",
+    },
   ].filter((a) => a.count > 0);
-  const alertSources = [sees.ledgers && "ledgers", sees.stock && "stock", sees.orders && "orders"].filter((k): k is "ledgers" | "stock" | "orders" => !!k);
+  const alertSources = [sees.ledgers && "ledgers", sees.stock && "stock", sees.orders && "orders", sees.trade && "trade"].filter(
+    (k): k is "ledgers" | "stock" | "orders" | "trade" => !!k,
+  );
   const checking = alertSources.some((k) => !home[k]);
   const checkFailed = alertSources.some((k) => {
     const part = home[k];
@@ -369,6 +388,41 @@ export default function HomePage() {
             )}
           </Section>
         </>
+      ) : null}
+
+      {sees.trade ? (
+        <Section title="Trade" href="/trade" state={trade ? { value: trade } : home.trade && "failed" in home.trade ? home.trade : undefined}>
+          {(t) => (
+            <Stats>
+              <Stat label="Export outstanding" value={sumsText(balancesOf(t.receivable))} href="/trade/exports" />
+              <Stat
+                label="Export overdue"
+                value={sumsText(balancesOf(t.overdue))}
+                hint={plural(t.overdue.length, "shipment", "shipments")}
+                href="/trade/exports"
+              />
+              <Stat
+                label="Due in next 7 days"
+                value={sumsText(balancesOf(t.dueSoon))}
+                hint={`${plural(t.dueSoon.length, "shipment", "shipments")}, export payments`}
+                href="/trade/exports"
+              />
+              <Stat
+                label="Exports in transit"
+                value={String(t.inTransit.length)}
+                hint={t.inTransit.length > 0 ? sumsText(invoicedOf(t.inTransit)) : undefined}
+                href="/trade/exports"
+              />
+              <Stat label="Import payable outstanding" value={sumsText(balancesOf(t.payable))} href="/trade/imports" />
+              <Stat
+                label="Imports arriving in 14 days"
+                value={String(t.arriving.length)}
+                hint={t.arriving.length > 0 ? sumsText(invoicedOf(t.arriving)) : undefined}
+                href="/trade/imports"
+              />
+            </Stats>
+          )}
+        </Section>
       ) : null}
 
       {sees.stock ? (
@@ -540,8 +594,8 @@ function Stat({ label, value, hint, href }: { label: string; value: string; hint
     <Link href={href}>
       <Card hover className="h-full p-5">
         <p className="text-[0.8rem] font-medium text-ink-soft">{label}</p>
-        <p className="mt-1 break-words text-[1.3rem] font-bold tabular-nums text-ink">{value}</p>
-        {hint ? <p className="text-[0.8rem] text-ink-soft">{hint}</p> : null}
+        <p className="mt-1 whitespace-pre-line break-words text-[1.3rem] font-bold tabular-nums text-ink">{value}</p>
+        {hint ? <p className="whitespace-pre-line text-[0.8rem] text-ink-soft">{hint}</p> : null}
       </Card>
     </Link>
   );

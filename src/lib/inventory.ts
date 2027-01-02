@@ -50,7 +50,7 @@ export const REASONS: Record<Direction, string[]> = {
 };
 
 /** Reasons stored as codes on document lines. Manual entries store the text itself. */
-const REASON_LABELS: Record<string, string> = { gate_in: "Gate in", gate_out: "Gate out", utilization: "Utilization", other: "Other" };
+const REASON_LABELS: Record<string, string> = { gate_in: "Gate in", gate_out: "Gate out", utilization: "Utilization", import: "Import", export: "Export", other: "Other" };
 export const reasonLabel = (reason: string | null) => (reason ? (REASON_LABELS[reason] ?? reason) : "-");
 
 /** The three parts of the documents area. */
@@ -142,6 +142,8 @@ export interface StockEntry {
   direction: Direction;
   quantity: number;
   rate: number | null;
+  /** Set on entries posted from an import or export shipment. */
+  shipment_id: string | null;
 }
 
 export interface Stock {
@@ -152,7 +154,13 @@ export interface Stock {
   value: number;
 }
 
-export type StockItem = InventoryItem & Stock;
+export type StockItem = InventoryItem & Stock & {
+  /** Has posted stock from an import shipment. */
+  imported: boolean;
+};
+
+/** Stock that came in from an import shipment. */
+export const isImported = (e: Pick<StockEntry, "direction" | "shipment_id">) => !!e.shipment_id && e.direction === "in";
 
 export const ITEM_COLUMNS = "id, name, category, unit, opening_qty, opening_rate, min_level, is_active, sub_type";
 
@@ -181,7 +189,7 @@ export function quantityByUnit(rows: { unit: string; quantity: number }[]): stri
     .map((t) => `${qtyText(t.n)} ${t.unit}`)
     .join(", ");
 }
-export const isLow = (i: StockItem) => i.min_level !== null && i.onHand <= i.min_level;
+export const isLow = (i: InventoryItem & Stock) => i.min_level !== null && i.onHand <= i.min_level;
 
 export function cleanItem<T extends InventoryItem>(i: T): T {
   return {
@@ -196,7 +204,7 @@ export function cleanItem<T extends InventoryItem>(i: T): T {
  * `entries` must be this item's posted entries, oldest first.
  * The average rate covers only what came in with a rate above 0, so entries without one do not pull it down.
  */
-export function computeStock(item: Pick<InventoryItem, "opening_qty" | "opening_rate">, entries: Omit<StockEntry, "item_id">[]): Stock {
+export function computeStock(item: Pick<InventoryItem, "opening_qty" | "opening_rate">, entries: Omit<StockEntry, "item_id" | "shipment_id">[]): Stock {
   let received = item.opening_qty;
   let rated = item.opening_rate > 0 ? item.opening_qty : 0;
   let ratedValue = rated * item.opening_rate;
@@ -245,7 +253,7 @@ const loadPostedEntries = () =>
   cached("inventory_entries:posted", () =>
     fetchAllPages<StockEntry>(
       "inventory_entries",
-      "item_id, direction, quantity, rate",
+      "item_id, direction, quantity, rate, shipment_id",
       ["entry_date", "created_at", "id"],
       (q) => q.eq("status", "posted"),
     ),
@@ -262,7 +270,10 @@ export async function loadStockItems(includeInactive = false): Promise<StockItem
   }
   return items
     .filter((item) => includeInactive || item.is_active)
-    .map((item) => ({ ...item, ...computeStock(item, byItem.get(item.id) ?? []) }));
+    .map((item) => {
+      const own = byItem.get(item.id) ?? [];
+      return { ...item, ...computeStock(item, own), imported: own.some(isImported) };
+    });
 }
 
 /** Posted documents dated this month. Kinds the user may not view count as 0, so do not show those. */
@@ -327,6 +338,8 @@ export interface InventoryDocumentData extends RecordStamps, VoidStamps {
   /** A typed supplier name on a gate pass, what the goods were used for on a utilization. */
   destination: string | null;
   remarks: string | null;
+  /** Set when an import or export shipment posted it. It is changed there only. */
+  shipment_id: string | null;
 }
 
 export interface InventoryDocumentLine extends VoidStamps {
@@ -343,7 +356,7 @@ export interface InventoryDocumentLine extends VoidStamps {
 }
 
 const DOCUMENT_COLUMNS =
-  "id, doc_type, direction, doc_no, doc_date, supplier_id, supplier_name, reference, vehicle_no, driver_name, destination, remarks, " +
+  "id, doc_type, direction, doc_no, doc_date, supplier_id, supplier_name, reference, vehicle_no, driver_name, destination, remarks, shipment_id, " +
   "status, void_reason, voided_by_email, voided_at, created_at, updated_at, created_by_email, updated_by_email";
 const LINE_COLUMNS =
   "id, item_id, entry_date, quantity, party, reference_no, note, status, void_reason, voided_by_email, voided_at, " +

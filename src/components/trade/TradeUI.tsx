@@ -100,6 +100,49 @@ export function Details({ items }: { items: { label: string; value: ReactNode }[
   );
 }
 
+/** Asks before something happens. `onConfirm` returns an error message, or null when it worked and closed the dialog. */
+export function ConfirmDialog({
+  title,
+  text,
+  confirmLabel,
+  danger = false,
+  onConfirm,
+  onClose,
+}: {
+  title: string;
+  text: string;
+  confirmLabel: string;
+  danger?: boolean;
+  onConfirm: () => Promise<string | null>;
+  onClose: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function confirm() {
+    setBusy(true);
+    setError(null);
+    const err = await onConfirm();
+    setBusy(false);
+    setError(err);
+  }
+
+  return (
+    <Dialog title={title} onClose={onClose}>
+      {error ? <ErrorNote message={error} /> : null}
+      <p className="text-[0.9rem] text-ink">{text}</p>
+      <div className="mt-5 flex justify-end gap-2">
+        <Button variant="ghost" disabled={busy} onClick={onClose}>
+          Cancel
+        </Button>
+        <Button variant={danger ? "danger" : "primary"} disabled={busy} onClick={() => void confirm()}>
+          {busy ? "Working…" : confirmLabel}
+        </Button>
+      </div>
+    </Dialog>
+  );
+}
+
 /* ---------- Party form ---------- */
 
 export function PartyDialog({

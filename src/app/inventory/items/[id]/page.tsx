@@ -14,6 +14,7 @@ import {
   cleanItem,
   clearInventoryCaches,
   computeStock,
+  isImported,
   isLow,
   qtyText,
   reasonLabel,
@@ -23,7 +24,7 @@ import {
   type RecordStamps,
 } from "@/lib/inventory";
 import { ENTRY_COLUMNS, EntryActions, type EntryRow } from "@/components/inventory/EntryActions";
-import { DocumentRef, EditedNote, HistoryDialog, ItemForm, TABLE_SCROLL } from "@/components/inventory/InventoryUI";
+import { DocumentRef, EditedNote, HistoryDialog, ItemForm, ShipmentBadge, TABLE_SCROLL } from "@/components/inventory/InventoryUI";
 import { PeriodFilter, PrintReport, TwoStepButton, usePeriod, usePrintMode } from "@/components/ledgers/LedgerUI";
 import { Button, ButtonLink, Card, ErrorNote, PageHeader, Pill, SectionHeading, Spinner, SuccessNote, cn } from "@/components/ui";
 import { usePagedRows } from "@/components/usePagedRows";
@@ -83,6 +84,12 @@ export default function InventoryItemPage() {
   const stock = useMemo(() => {
     if (!data) return null;
     return { ...data.item, ...computeStock(data.item, data.entries.filter((e) => e.status === "posted")) };
+  }, [data]);
+
+  /** Posted stock from import shipments, whatever the chosen dates. */
+  const imported = useMemo(() => {
+    const entries = (data?.entries ?? []).filter((e) => e.status === "posted" && isImported(e));
+    return { quantity: roundQty(entries.reduce((sum, e) => sum + num(e.quantity), 0)), shipments: new Set(entries.map((e) => e.shipment_id)).size };
   }, [data]);
 
   const view = useMemo(() => {
@@ -231,6 +238,11 @@ export default function InventoryItemPage() {
 
         <div className="mb-3">
           <EditedNote record={item} />
+          {imported.shipments > 0 ? (
+            <p className="text-[0.9rem] text-ink">
+              Imported so far: {qtyText(imported.quantity)} {item.unit} from {imported.shipments} {imported.shipments === 1 ? "shipment" : "shipments"}
+            </p>
+          ) : null}
         </div>
         <div className="mb-6 grid grid-cols-2 gap-5 lg:grid-cols-3">
           <Stat label={`Current stock (${item.unit})`} value={qtyText(s.onHand)} hint={isLow(s) ? `Low stock: minimum is ${qtyText(num(s.min_level))}` : undefined} />
@@ -292,7 +304,8 @@ export default function InventoryItemPage() {
                     <tr key={r.id} className="border-b border-hairline align-top">
                       <td className={cn(cell, "whitespace-nowrap")}>{dateLabel(r.entry_date)}</td>
                       <td className="px-3 py-2">
-                        <span className={cn("text-ink", isVoid && "line-through opacity-60")}>{reasonLabel(r.reason)}</span>
+                        <span className={cn("text-ink", isVoid && "line-through opacity-60")}>{reasonLabel(r.reason)}</span>{" "}
+                        <ShipmentBadge id={r.shipment_id} no={r.reference_no} direction={r.direction} />
                         {r.note ? <span className="block text-[0.78rem] text-ink-soft">{r.note}</span> : null}
                         {isVoid ? <span className="block text-[0.78rem] text-danger-ink">{voidedText(r)}</span> : null}
                         <EditedNote record={r} />

@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
-import { X } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Plus, X } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/lib/auth";
 import { rowsOf } from "@/lib/dataCache";
@@ -21,13 +21,14 @@ import {
   reasonLabel,
   subTypeLabel,
   type Category,
+  type Direction,
   type DocType,
   type InventoryItem,
   type InventoryStatus,
   type NamedItem,
   type RecordStamps,
 } from "@/lib/inventory";
-import { Button, Card, ErrorNote, Field, SectionHeading, Spinner, cn } from "@/components/ui";
+import { Button, Card, ErrorNote, Field, Pill, SectionHeading, Spinner, cn } from "@/components/ui";
 
 const SECTIONS = [
   { href: "/inventory", label: "Overview" },
@@ -105,6 +106,47 @@ export function DocumentRef({ id, doc }: { id: string | null; doc: { doc_no: str
   );
 }
 
+/* ---------- Records posted from a shipment ---------- */
+
+/** A shipment number: a link when the user may open it. */
+function ShipmentNumber({ id, no }: { id: string; no: string | null }) {
+  const { can } = useAuth();
+  if (!can("trade", "view")) return <>{no}</>;
+  return (
+    <Link href={`/trade/shipments/${id}`} className="font-medium text-ink underline underline-offset-2">
+      {no ?? "the shipment"}
+    </Link>
+  );
+}
+
+/** "Imported" or "Export" with the shipment number, for an entry or document that a shipment posted. */
+export function ShipmentBadge({ id, no, direction }: { id: string | null; no: string | null; direction: Direction }) {
+  if (!id) return null;
+  return (
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[0.78rem] text-ink-soft">
+      {direction === "in" ? <ImportedBadge /> : <Pill>Export</Pill>}
+      <ShipmentNumber id={id} no={no} />
+    </span>
+  );
+}
+
+export function ImportedBadge() {
+  return (
+    <span className="inline-flex items-center rounded-full border border-[#bfdbfe] bg-[#eff6ff] px-2 py-0.5 text-[0.74rem] font-medium text-[#1d4ed8]">
+      Imported
+    </span>
+  );
+}
+
+/** Shown in place of Edit, Void and Restore. */
+export function ManagedNote({ id, no, status }: { id: string; no: string | null; status: InventoryStatus }) {
+  return (
+    <span className="text-[0.78rem] text-ink-soft">
+      Managed by shipment <ShipmentNumber id={id} no={no} />.{status === "posted" ? " Unpost it there to change." : ""}
+    </span>
+  );
+}
+
 export function Tabs<T extends string>({
   tabs,
   value,
@@ -167,7 +209,9 @@ export function Pager({
 export interface SelectOption {
   id: string;
   label: string;
-  /** Small text after the label. */
+  /** A small badge after the label. */
+  badge?: string | null;
+  /** Small text at the end. */
   hint?: string;
 }
 
@@ -180,6 +224,17 @@ export const itemOption = (i: NamedItem): SelectOption => ({
 
 const MAX_SHOWN = 60;
 
+/** Places a floating list under its input, or above it when there is more room there. */
+function floatingStyle(input: HTMLElement): CSSProperties {
+  const box = input.getBoundingClientRect();
+  const width = Math.min(Math.max(box.width, 320), window.innerWidth - 16);
+  const left = Math.max(8, Math.min(box.left, window.innerWidth - width - 8));
+  const below = window.innerHeight - box.bottom;
+  return below < 280 && box.top > below
+    ? { position: "fixed", left, width, right: "auto", top: "auto", bottom: window.innerHeight - box.top + 4 }
+    : { position: "fixed", left, width, right: "auto", top: box.bottom + 4, marginTop: 0 };
+}
+
 /** A dropdown that filters its options as you type. */
 export function SearchSelect({
   options,
@@ -188,6 +243,9 @@ export function SearchSelect({
   label,
   placeholder = "Type to search",
   autoFocus,
+  floating = false,
+  action,
+  note,
 }: {
   options: SelectOption[];
   value: string;
@@ -195,7 +253,15 @@ export function SearchSelect({
   label: string;
   placeholder?: string;
   autoFocus?: boolean;
+  /** Use inside a scrolling table, which would cut off the list. */
+  floating?: boolean;
+  /** One more choice at the bottom of the list, such as creating a record. */
+  action?: { label: string; onSelect: () => void };
+  /** A line of text at the bottom of the list. */
+  note?: string;
 }) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [place, setPlace] = useState<CSSProperties>();
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const [active, setActive] = useState(0);
@@ -210,9 +276,30 @@ export function SearchSelect({
     });
   }, [open, options, text]);
   const shown = matches.slice(0, MAX_SHOWN);
+  /** The place of the last choice, the action included. */
+  const last = shown.length - (action ? 0 : 1);
+
+  useEffect(() => {
+    if (!open || !floating) return;
+    const follow = () => {
+      if (inputRef.current) setPlace(floatingStyle(inputRef.current));
+    };
+    window.addEventListener("scroll", follow, true);
+    window.addEventListener("resize", follow);
+    return () => {
+      window.removeEventListener("scroll", follow, true);
+      window.removeEventListener("resize", follow);
+    };
+  }, [open, floating]);
+
+  function runAction() {
+    setOpen(false);
+    action?.onSelect();
+  }
 
   function show() {
     if (open) return;
+    if (floating && inputRef.current) setPlace(floatingStyle(inputRef.current));
     setText("");
     setActive(0);
     setOpen(true);
@@ -226,6 +313,7 @@ export function SearchSelect({
   return (
     <div className="relative">
       <input
+        ref={inputRef}
         className="field"
         role="combobox"
         aria-expanded={open}
@@ -247,10 +335,11 @@ export function SearchSelect({
           if (e.key === "ArrowDown" || e.key === "ArrowUp") {
             e.preventDefault();
             if (!open) show();
-            else setActive((n) => Math.max(0, Math.min(shown.length - 1, n + (e.key === "ArrowDown" ? 1 : -1))));
+            else setActive((n) => Math.max(0, Math.min(last, n + (e.key === "ArrowDown" ? 1 : -1))));
           } else if (e.key === "Enter" && open) {
             e.preventDefault();
             if (shown[active]) choose(shown[active]);
+            else if (action && active === shown.length) runAction();
           } else if (e.key === "Escape" && open) {
             // Closes the list only, not a dialog around it.
             e.stopPropagation();
@@ -262,6 +351,7 @@ export function SearchSelect({
         <ul
           id={listId}
           role="listbox"
+          style={floating ? place : undefined}
           className="absolute inset-x-0 top-full z-30 mt-1 max-h-64 overflow-y-auto rounded-xl border border-hairline bg-surface py-1 shadow-lg"
           // Keeps the focus in the input, also when this sits inside a label.
           onMouseDown={(e) => e.preventDefault()}
@@ -276,7 +366,14 @@ export function SearchSelect({
               className={cn("flex cursor-pointer items-baseline justify-between gap-3 px-3 py-2 text-[0.9rem] text-ink hover:bg-canvas", i === active && "bg-canvas")}
               onClick={() => choose(o)}
             >
-              <span>{o.label}</span>
+              <span>
+                {o.label}
+                {o.badge ? (
+                  <span className="ml-2">
+                    <Pill>{o.badge}</Pill>
+                  </span>
+                ) : null}
+              </span>
               {o.hint ? <span className="shrink-0 text-[0.78rem] text-ink-soft">{o.hint}</span> : null}
             </li>
           ))}
@@ -284,6 +381,20 @@ export function SearchSelect({
           {matches.length > MAX_SHOWN ? (
             <li className="px-3 py-2 text-[0.8rem] text-ink-soft">{matches.length - MAX_SHOWN} more. Type to narrow the list.</li>
           ) : null}
+          {action ? (
+            <li
+              role="option"
+              aria-selected={false}
+              className={cn(
+                "flex cursor-pointer items-center gap-1.5 border-t border-hairline px-3 py-2 text-[0.9rem] font-medium text-ink hover:bg-canvas",
+                active === shown.length && "bg-canvas",
+              )}
+              onClick={runAction}
+            >
+              <Plus size={15} /> {action.label}
+            </li>
+          ) : null}
+          {note ? <li className="border-t border-hairline px-3 py-2 text-[0.8rem] text-ink-soft">{note}</li> : null}
         </ul>
       ) : null}
     </div>

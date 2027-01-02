@@ -20,7 +20,7 @@ import {
   type InventoryDocumentLine,
   type LoadedDocument,
 } from "@/lib/inventory";
-import { EditedNote, HistoryDialog, StatusPill, TABLE_SCROLL, VoidDialog } from "@/components/inventory/InventoryUI";
+import { EditedNote, HistoryDialog, ManagedNote, ShipmentBadge, StatusPill, TABLE_SCROLL, VoidDialog } from "@/components/inventory/InventoryUI";
 import { InventoryDocument } from "@/components/inventory/InventoryDocument";
 import { Button, ButtonLink, Card, ErrorNote, PageHeader, Pill, SectionHeading, Spinner, SuccessNote, cn } from "@/components/ui";
 
@@ -140,7 +140,9 @@ export default function InventoryDocumentPage() {
       </Card>
     );
   }
-  const canEdit = can(docModule(doc.doc_type), "edit");
+  /** A shipment's document is only changed by unposting the shipment. Its lines carry the shipment number. */
+  const shipmentNo = doc.shipment_id ? (lines[0]?.reference_no ?? null) : null;
+  const canEdit = !doc.shipment_id && can(docModule(doc.doc_type), "edit");
   const posted = lines.filter((l) => l.status === "posted");
   const canVoid = doc.status === "posted" || posted.length > 0;
   const total = round2(posted.reduce((s, l) => s + amountOf(l.quantity, l.rate ?? null), 0));
@@ -192,6 +194,7 @@ export default function InventoryDocumentPage() {
           <div className="mb-4 flex flex-wrap items-center gap-2">
             <Pill tone="dark">{info.label}</Pill>
             <StatusPill status={doc.status} />
+            <ShipmentBadge id={doc.shipment_id} no={shipmentNo} direction={doc.direction} />
           </div>
           <dl className="grid grid-cols-1 gap-x-8 gap-y-3 text-[0.9rem] sm:grid-cols-2 lg:grid-cols-4">
             {details.map((d) => (
@@ -203,7 +206,7 @@ export default function InventoryDocumentPage() {
           </dl>
           <div className="mt-3">
             {doc.status === "void" ? <p className="text-[0.85rem] text-danger-ink">{voidedText(doc)}</p> : null}
-            <EditedNote record={doc} />
+            {doc.shipment_id ? <ManagedNote id={doc.shipment_id} no={shipmentNo} status={doc.status} /> : <EditedNote record={doc} />}
           </div>
         </Card>
 

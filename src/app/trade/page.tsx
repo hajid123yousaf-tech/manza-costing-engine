@@ -6,22 +6,19 @@ import { dateLabel, fmtAmt } from "@/lib/ledgers";
 import {
   DIRECTIONS,
   STAGES,
-  addDays,
-  byCurrency,
+  balancesOf,
   daysText,
   errorText,
-  karachiToday,
+  invoicedOf,
   loadShipments,
-  paymentInfo,
-  type PaymentInfo,
+  tradeSummary,
+  type PaidRow,
   type ShipmentRow,
+  type Sums,
 } from "@/lib/trade";
 import { StatusPill, TABLE_SCROLL } from "@/components/inventory/InventoryUI";
 import { PaymentBadge, StageBadge, money } from "@/components/trade/TradeUI";
 import { Card, EmptyState, ErrorNote, PageHeader, Pill, SectionHeading, Spinner } from "@/components/ui";
-
-type Row = { s: ShipmentRow; pay: PaymentInfo };
-type Sums = { currency: string; amount: number }[];
 
 const BUCKETS = [
   { label: "1 to 30", from: 1, to: 30 },
@@ -30,15 +27,10 @@ const BUCKETS = [
   { label: "Over 90", from: 91, to: Infinity },
 ];
 
-const balances = (rows: Row[]): Sums =>
-  byCurrency(
-    rows.map(({ s, pay }) => ({ currency: s.currency, balance: pay.balance })),
-    (r) => r.balance,
-  );
-const overdueDays = (r: Row) => -(r.pay.daysLeft ?? 0);
+const overdueDays = (r: PaidRow) => -(r.pay.daysLeft ?? 0);
 
 /** Why a posted shipment needs attention. */
-function reasonsFor({ s, pay }: Row): string[] {
+function reasonsFor({ s, pay }: PaidRow): string[] {
   const reasons: string[] = [];
   const reached = (stage: string) => STAGES[s.direction].indexOf(s.stage) >= STAGES[s.direction].indexOf(stage);
   if (pay.state === "overdue") {
@@ -65,24 +57,12 @@ export default function TradeOverviewPage() {
   }, []);
 
   const view = useMemo(() => {
-    const today = karachiToday();
-    const all: Row[] = (shipments ?? []).map((s) => ({ s, pay: paymentInfo(s, today) }));
-    const posted = all.filter(({ s }) => s.status === "posted");
-    const exports = posted.filter(({ s }) => s.direction === "export");
-    const imports = posted.filter(({ s }) => s.direction === "import");
-    const open = (rows: Row[]) => rows.filter(({ pay }) => pay.balance > 0);
-    const overdue = exports.filter(({ pay }) => pay.state === "overdue");
-    const buckets = BUCKETS.map((b) => balances(overdue.filter((r) => overdueDays(r) >= b.from && overdueDays(r) <= b.to)));
+    const summary = tradeSummary(shipments ?? []);
+    const { overdue, posted } = summary;
+    const buckets = BUCKETS.map((b) => balancesOf(overdue.filter((r) => overdueDays(r) >= b.from && overdueDays(r) <= b.to)));
     return {
-      receivable: open(exports),
-      overdue,
-      dueSoon: open(exports).filter(({ pay }) => pay.daysLeft !== null && pay.daysLeft >= 0 && pay.daysLeft <= 7),
-      inTransit: exports.filter(({ s }) => s.stage === "shipped"),
-      payable: open(imports),
-      arriving: imports.filter(
-        ({ s }) => (s.stage === "ordered" || s.stage === "shipped") && !!s.eta_date && s.eta_date >= today && s.eta_date <= addDays(today, 14),
-      ),
-      ageing: balances(overdue).map((total) => ({
+      ...summary,
+      ageing: balancesOf(overdue).map((total) => ({
         ...total,
         buckets: buckets.map((sums) => sums.find((x) => x.currency === total.currency)?.amount ?? 0),
       })),
@@ -90,25 +70,24 @@ export default function TradeOverviewPage() {
         .map((r) => ({ ...r, reasons: reasonsFor(r) }))
         .filter((r) => r.reasons.length > 0)
         .sort((a, b) => (a.pay.daysLeft ?? 1e6) - (b.pay.daysLeft ?? 1e6)),
-      recent: all.slice(0, 8),
+      recent: summary.all.slice(0, 8),
     };
   }, [shipments]);
 
   if (!shipments) return error ? <ErrorNote message={error} /> : <Spinner label="Loading shipments…" />;
 
-  const invoiced = (rows: Row[]) => byCurrency(rows.map(({ s }) => s), (s) => s.invoice_amount);
   const counted = (n: number) => `${n} ${n === 1 ? "shipment" : "shipments"}`;
   return (
     <div>
       <PageHeader title="Import and Export" description="Shipments, documents and payments." />
 
       <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        <MoneyCard label="Export receivable outstanding" sums={balances(view.receivable)} note={counted(view.receivable.length)} />
-        <MoneyCard label="Export overdue" sums={balances(view.overdue)} note={counted(view.overdue.length)} alert={view.overdue.length > 0} />
-        <MoneyCard label="Due in next 7 days" sums={balances(view.dueSoon)} note={`${counted(view.dueSoon.length)}, export payments`} />
-        <MoneyCard label="Exports in transit" count={view.inTransit.length} sums={invoiced(view.inTransit)} />
-        <MoneyCard label="Import payable outstanding" sums={balances(view.payable)} note={counted(view.payable.length)} />
-        <MoneyCard label="Imports arriving in next 14 days" count={view.arriving.length} sums={invoiced(view.arriving)} />
+        <MoneyCard label="Export receivable outstanding" sums={balancesOf(view.receivable)} note={counted(view.receivable.length)} />
+        <MoneyCard label="Export overdue" sums={balancesOf(view.overdue)} note={counted(view.overdue.length)} alert={view.overdue.length > 0} />
+        <MoneyCard label="Due in next 7 days" sums={balancesOf(view.dueSoon)} note={`${counted(view.dueSoon.length)}, export payments`} />
+        <MoneyCard label="Exports in transit" count={view.inTransit.length} sums={invoicedOf(view.inTransit)} />
+        <MoneyCard label="Import payable outstanding" sums={balancesOf(view.payable)} note={counted(view.payable.length)} />
+        <MoneyCard label="Imports arriving in next 14 days" count={view.arriving.length} sums={invoicedOf(view.arriving)} />
       </div>
 
       <SectionHeading title="Overdue export payments by age" description="Days past the due date." />
@@ -199,7 +178,7 @@ function MoneyCard({ label, count, sums, note, alert }: { label: string; count?:
   );
 }
 
-function ShipmentLink({ s, pay, children }: Row & { children: React.ReactNode }) {
+function ShipmentLink({ s, pay, children }: PaidRow & { children: React.ReactNode }) {
   return (
     <Link href={`/trade/shipments/${s.id}`} className="block border-b border-hairline px-5 py-3 transition-colors last:border-0 hover:bg-canvas">
       <span className="flex items-baseline justify-between gap-3">

@@ -36,11 +36,11 @@ export default function EditInventoryDocumentPage() {
 
   if (data === undefined) return error ? <ErrorNote message={error} /> : <Spinner label="Loading document…" />;
 
-  if (!data || data.doc.status === "void" || !can(docModule(data.doc.doc_type), "edit")) {
+  if (!data || data.doc.shipment_id || data.doc.status === "void" || !can(docModule(data.doc.doc_type), "edit")) {
     return (
       <Card className="p-6">
         <p className="mb-4 text-ink">
-          {!data ? "Document not found." : data.doc.status === "void" ? "This document is void. Restore it before editing." : "You do not have access to edit this document."}
+          {!data ? "Document not found." : data.doc.shipment_id ? "This document is managed by a shipment. Unpost it there to change it." : data.doc.status === "void" ? "This document is void. Restore it before editing." : "You do not have access to edit this document."}
         </p>
         <ButtonLink href={data ? here : "/inventory/documents"}>{data ? "Back to the document" : "Back to documents"}</ButtonLink>
       </Card>
