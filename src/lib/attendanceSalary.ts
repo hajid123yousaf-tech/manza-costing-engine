@@ -330,6 +330,18 @@ export function recalcSalaryLine(
   };
 }
 
+/**
+ * A saved salary line with the employee's current time_tracking_enabled flag applied
+ * and its totals worked out again. Used by the Salary page and Home.
+ */
+export function currentSalaryLine<T extends EditableSalaryFields>(
+  line: T,
+  employee: Pick<Employee, "pay_type" | "time_tracking_enabled">,
+): T & ReturnType<typeof recalcSalaryLine> {
+  const editable = employee.time_tracking_enabled ? line : { ...line, short_time_deduction: 0 };
+  return { ...editable, ...recalcSalaryLine(editable, employee.pay_type === "monthly") };
+}
+
 export interface MonthlyAttendanceStats {
   present: number;
   absent: number;

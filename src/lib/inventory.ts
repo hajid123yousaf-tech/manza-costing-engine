@@ -170,6 +170,17 @@ export const qtyText = (n: number) => formatNumber(n, 3);
 /** Clears floating point noise from summed quantities. */
 export const roundQty = (n: number) => Math.round(n * 1000) / 1000;
 export const amountOf = (quantity: number | string, rate: number | string | null) => round2(num(quantity) * num(rate));
+/** The total quantity, one figure per unit: "1,075 pcs, 120 kg". Units with nothing in stock are left out. */
+export function quantityByUnit(rows: { unit: string; quantity: number }[]): string {
+  const totals = new Map<string, number>();
+  for (const r of rows) totals.set(r.unit, (totals.get(r.unit) ?? 0) + r.quantity);
+  const inStock = [...totals].map(([unit, n]) => ({ unit, n: roundQty(n) })).filter((t) => t.n !== 0);
+  if (inStock.length === 0) return totals.size === 1 ? `0 ${[...totals.keys()][0]}` : "0";
+  return inStock
+    .sort((a, b) => b.n - a.n)
+    .map((t) => `${qtyText(t.n)} ${t.unit}`)
+    .join(", ");
+}
 export const isLow = (i: StockItem) => i.min_level !== null && i.onHand <= i.min_level;
 
 export function cleanItem<T extends InventoryItem>(i: T): T {
@@ -254,25 +265,43 @@ export async function loadStockItems(includeInactive = false): Promise<StockItem
     .map((item) => ({ ...item, ...computeStock(item, byItem.get(item.id) ?? []) }));
 }
 
-/** Posted gate passes dated this month. */
+/** Posted documents dated this month. Kinds the user may not view count as 0, so do not show those. */
 export const loadGateCounts = () =>
   cached("inventory_documents:month", async () => {
     const month = periodFor("this_month");
-    const count = async (direction: Direction) => {
+    const count = async (kind: DocKind) => {
       const { count: n, error } = await supabase
         .from("inventory_documents")
         .select("id", { count: "exact", head: true })
-        .eq("doc_type", "gatepass")
-        .eq("direction", direction)
+        .eq("doc_type", DOC_KINDS[kind].type)
+        .eq("direction", DOC_KINDS[kind].direction)
         .eq("status", "posted")
         .gte("doc_date", month.from ?? "")
         .lte("doc_date", month.to ?? "");
-      if (error) throw new Error(error.message || "Could not count the gate passes.");
+      if (error) throw new Error(error.message || "Could not count the documents.");
       return n ?? 0;
     };
-    const [gateIn, gateOut] = await Promise.all([count("in"), count("out")]);
-    return { gateIn, gateOut };
+    const [gateIn, gateOut, utilization] = await Promise.all([count("gate_in"), count("gate_out"), count("utilization")]);
+    return { gateIn, gateOut, utilization };
   });
+
+export type RecentDocument = Pick<
+  InventoryDocumentData,
+  "id" | "doc_type" | "direction" | "doc_no" | "doc_date" | "supplier_name" | "destination" | "status"
+>;
+
+/** The last 6 documents of the types the user may view. */
+export const loadRecentDocuments = (types: DocType[]) =>
+  cached(`inventory_documents:recent:${types.join("+")}`, () =>
+    rowsOf<RecentDocument>(
+      supabase
+        .from("inventory_documents")
+        .select("id, doc_type, direction, doc_no, doc_date, supplier_name, destination, status")
+        .in("doc_type", types)
+        .order("created_at", { ascending: false })
+        .limit(6),
+    ),
+  );
 
 /* ---------- Documents ---------- */
 

@@ -19,7 +19,8 @@ export function AppShell({ children }: { children: ReactNode }) {
 /**
  * Access control (in the browser; the database enforces the same permissions):
  *  - not logged in → /login
- *  - no view access to the page's module → the first module the user can open (inside Inventory, its first open page)
+ *  - logged in → Home
+ *  - no view access to the page's module → Home (inside Inventory, its first open page)
  *  - no module at all, or no user_roles row → a "No access" page
  *  - nothing to add or edit on the page → a "View only" notice above it
  */
@@ -35,23 +36,14 @@ function Gate({ children }: { children: ReactNode }) {
     : !session
       ? onLogin
         ? null
-        : `${LOGIN_PATH}?next=${encodeURIComponent(pathname)}`
+        : LOGIN_PATH
       : role && (onLogin || !canOpen(pathname))
         ? fallbackFor(pathname)
         : null;
 
   useEffect(() => {
-    if (!target) return;
-    // Just logged in: return to the page that sent them to /login, if they may open it.
-    if (onLogin && role) {
-      const next = new URLSearchParams(window.location.search).get("next");
-      if (next && next.startsWith("/") && !next.startsWith("//") && next !== LOGIN_PATH && canOpen(next)) {
-        router.replace(next);
-        return;
-      }
-    }
-    router.replace(target);
-  }, [target, router, onLogin, role, canOpen]);
+    if (target) router.replace(target);
+  }, [target, router]);
 
   if (onLogin && !session && !loading) return <>{children}</>;
 

@@ -14,6 +14,7 @@ import {
   isLow,
   loadGateCounts,
   loadStockItems,
+  quantityByUnit,
   qtyText,
   subTypeLabel,
   type Category,
@@ -70,7 +71,7 @@ export default function InventoryPage() {
   /** Active items only, whatever the filters below. */
   const summary = useMemo(() => {
     const active = (items ?? []).filter((i) => i.is_active);
-    return { count: active.length, low: active.filter(isLow).length, value: round2(active.reduce((s, i) => s + i.value, 0)) };
+    return { count: active.length, low: active.filter(isLow).length, value: round2(active.reduce((s, i) => s + i.value, 0)), unrated: active.filter((i) => i.averageRate === 0).length };
   }, [items]);
 
   /** Active items only. A chosen type narrows the total of its category. */
@@ -80,7 +81,14 @@ export default function InventoryPage() {
         const byType = c.value === tab && subType !== "all";
         const list = (items ?? []).filter((i) => i.is_active && i.category === c.value && (!byType || i.sub_type === subType));
         const type = byType ? SUB_TYPES[c.value].find((t) => t.value === subType)?.label : undefined;
-        return { ...c, type, count: list.length, value: round2(list.reduce((s, i) => s + i.value, 0)) };
+        return {
+          ...c,
+          type,
+          count: list.length,
+          quantity: quantityByUnit(list.map((i) => ({ unit: i.unit, quantity: i.onHand }))),
+          hasRates: list.some((i) => i.averageRate > 0),
+          value: round2(list.reduce((s, i) => s + i.value, 0)),
+        };
       }),
     [items, tab, subType],
   );
@@ -140,7 +148,15 @@ export default function InventoryPage() {
           <div className={cn("mb-5 grid grid-cols-2 gap-5", seesGate ? "lg:grid-cols-5" : "lg:grid-cols-3")}>
             <SummaryCard label="Total items" value={String(summary.count)} />
             <SummaryCard label="Low stock" value={String(summary.low)} alert={summary.low > 0} />
-            <SummaryCard label="Stock value (PKR)" value={fmtAmt(summary.value)} />
+            {summary.unrated === summary.count ? (
+              <SummaryCard label="Stock value (PKR)" value="-" hint="Add rates to see value" />
+            ) : (
+              <SummaryCard
+                label="Stock value (PKR)"
+                value={fmtAmt(summary.value)}
+                hint={summary.unrated > 0 ? `${summary.unrated} item${summary.unrated === 1 ? "" : "s"} without rate` : undefined}
+              />
+            )}
             {seesGate ? (
               <>
                 <SummaryCard label="Gate in this month" value={gate ? String(gate.gateIn) : "-"} />
@@ -153,11 +169,12 @@ export default function InventoryPage() {
             {totals.map((t) => (
               <Card key={t.label} className="p-5">
                 <p className="text-[0.8rem] font-medium text-ink-soft">{t.label}</p>
-                <p className="mt-1 text-[1.2rem] font-bold tabular-nums text-ink">{fmtAmt(t.value)}</p>
+                <p className="mt-1 text-[1.2rem] font-bold tabular-nums text-ink">{t.quantity}</p>
                 <p className="text-[0.8rem] text-ink-soft">
                   {t.count} item{t.count === 1 ? "" : "s"}
                   {t.type ? ` · ${t.type}` : ""}
                 </p>
+                <p className="text-[0.8rem] tabular-nums text-ink-soft">{t.hasRates ? `Value: PKR ${fmtAmt(t.value)}` : "No rates yet"}</p>
               </Card>
             ))}
           </div>
@@ -269,11 +286,12 @@ export default function InventoryPage() {
   );
 }
 
-function SummaryCard({ label, value, alert = false }: { label: string; value: string; alert?: boolean }) {
+function SummaryCard({ label, value, hint, alert = false }: { label: string; value: string; hint?: string; alert?: boolean }) {
   return (
     <Card className="p-5">
       <p className="text-[0.8rem] font-medium text-ink-soft">{label}</p>
       <p className={cn("mt-1 text-[1.3rem] font-bold tabular-nums", alert ? "text-danger-ink" : "text-ink")}>{value}</p>
+      {hint ? <p className="text-[0.8rem] text-ink-soft">{hint}</p> : null}
     </Card>
   );
 }

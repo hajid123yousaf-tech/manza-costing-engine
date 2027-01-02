@@ -529,6 +529,35 @@ export function bankBalance(account: LedgerBankAccount, vouchers: LedgerVoucher[
   return bankBook(account, bankEntries(account, vouchers, L), periodFor("all")).closing;
 }
 
+/* ---------- Summary (Ledgers overview and Home) ---------- */
+
+export function ledgerSummary(
+  data: { suppliers: LedgerSupplier[]; banks: LedgerBankAccount[]; settings: LedgerSettings | null; vouchers: LedgerVoucher[] },
+  L: Lookups,
+) {
+  const suppliers = data.suppliers.map((s) => ({ s, ...supplierBalance(s, data.vouchers, L) }));
+  const banks = data.banks.map((b) => ({ b, balance: bankBalance(b, data.vouchers, L) }));
+  const month = periodFor("this_month");
+  const monthTotal = (type: VoucherType) =>
+    data.vouchers
+      .filter((v) => posted(v) && v.voucher_type === type && inPeriod(v.voucher_date, month))
+      .reduce((sum, v) => sum + v.amount_pkr, 0);
+  return {
+    // Payable = suppliers we owe (Cr balance); Dr balances are advances, not netted in.
+    payablePkr: suppliers.reduce((sum, x) => sum + (x.pkr < 0 ? -x.pkr : 0), 0),
+    /** The five suppliers we owe most. */
+    top: suppliers
+      .filter((x) => x.pkr < 0)
+      .sort((a, b) => a.pkr - b.pkr)
+      .slice(0, 5),
+    banks,
+    bankTotalPkr: banks.reduce((sum, x) => sum + x.balance * rateFor(L, x.b.currency), 0),
+    cash: cashBalance(data.settings, data.vouchers, L),
+    monthExpenses: monthTotal("expense"),
+    monthPayments: monthTotal("supplier_payment"),
+  };
+}
+
 /* ---------- Expense ledger ---------- */
 
 export function expenseEntries(vouchers: LedgerVoucher[], L: Lookups, categoryId: string | "all"): LedgerEntry[] {

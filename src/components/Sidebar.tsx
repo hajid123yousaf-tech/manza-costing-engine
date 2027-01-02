@@ -8,12 +8,12 @@ import { cn } from "./ui";
 
 export function Sidebar() {
   const pathname = usePathname() || "/";
-  const { role, can, home } = useAuth();
+  const { role, can } = useAuth();
   const items = navFor(role === "owner", can);
 
   return (
     <aside className="hidden w-60 shrink-0 flex-col border-r border-hairline bg-surface p-6 print:hidden md:flex">
-      <Link href={home ?? "/costing-hub"} className="mb-8 flex items-center gap-2.5">
+      <Link href="/" className="mb-8 flex items-center gap-2.5">
         <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-ink text-[0.95rem] font-bold text-white">
           M
         </span>

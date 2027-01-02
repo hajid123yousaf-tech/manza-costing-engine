@@ -45,13 +45,13 @@ export interface UserRoleRow {
 
 export const LOGIN_PATH = "/login";
 
-/** Where a user lands: the first of these they can open. Salary precedes Attendance so payroll keeps its home page. */
-const HOME_ORDER: ModuleKey[] = ["costing", "salary", "attendance", "ledgers", "orders", "quotation", ...INVENTORY_MODULES, "formulae"];
+/** Where users land after login. Open to everyone with access to at least one module. */
+export const HOME_PATH = "/";
 
 const under = (pathname: string, base: string) => pathname === base || pathname.startsWith(`${base}/`);
 
 /**
- * The module a page belongs to; null for pages outside every module (Users).
+ * The module a page belongs to; null for pages outside every module (Home, Users).
  * Everything under /attendance-salary except the attendance page is Salary.
  * The inventory documents pages belong to two modules: use modulesFor there.
  */
@@ -98,14 +98,12 @@ interface AuthState {
   roleError: string | null;
   /** Owner: always true. */
   can: (module: ModuleKey, level: Level) => boolean;
-  /** Whether the signed-in user may open this page. Pages outside every module are for owners. */
+  /** Whether the signed-in user may open this page. Apart from Home, pages outside every module are for owners. */
   canOpen: (pathname: string) => boolean;
   /** Whether the user can add or edit anything on this page; if not, it is view only. */
   canChange: (pathname: string) => boolean;
   /** Where to send a user who may not open this page; null when they have no module at all. */
   fallbackFor: (pathname: string) => string | null;
-  /** The first module the user can open; null when there is none. */
-  home: string | null;
   signOut: () => Promise<void>;
 }
 
@@ -175,7 +173,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const has = permissions[module];
       return !!has && RANK[has] >= RANK[level];
     };
+    const hasAccess = MODULES.some((m) => can(m.key, "view"));
     const canOpen = (pathname: string) => {
+      if (pathname === HOME_PATH) return hasAccess;
       const modules = modulesFor(pathname);
       if (modules.length === 0) return role === "owner";
       // Pages that only create a record (/orders/new, /inventory/entries/new) need add access.
@@ -188,11 +188,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const modules = pathname === "/inventory" ? INVENTORY_MODULES : modulesFor(pathname);
       return modules.some((m) => can(m, level));
     };
-    const first = HOME_ORDER.find((k) => can(k, "view"));
-    const home = MODULES.find((m) => m.key === first)?.href ?? null;
+    const home = hasAccess ? HOME_PATH : null;
     const fallbackFor = (pathname: string) =>
       (under(pathname, "/inventory") ? ["/inventory", "/inventory/gate-in", "/inventory/utilization"].find(canOpen) : undefined) ?? home;
-    return { loading, session, role, roleError, can, canOpen, canChange, fallbackFor, home, signOut };
+    return { loading, session, role, roleError, can, canOpen, canChange, fallbackFor, signOut };
   }, [loading, session, role, permissions, roleError, signOut]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

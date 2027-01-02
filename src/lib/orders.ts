@@ -3,6 +3,9 @@
 export const ORDER_STATUSES = ["Confirmed", "In production", "Ready", "Shipped", "Paid", "Cancelled"] as const;
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 
+/** Not delivered yet. */
+export const isOpenOrder = (o: { status: OrderStatus }) => o.status === "Confirmed" || o.status === "In production" || o.status === "Ready";
+
 export interface Order {
   id: string;
   order_no: string;

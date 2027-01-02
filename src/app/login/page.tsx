@@ -6,7 +6,7 @@ import { Button, Card, ErrorNote, Field } from "@/components/ui";
 
 /**
  * Email + password sign-in. After a successful login the app shell sends the
- * user to their home page (owner: Costing Hub, staff: Attendance).
+ * user to Home.
  */
 export default function LoginPage() {
   const [email, setEmail] = useState("");

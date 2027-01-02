@@ -16,19 +16,7 @@ import {
 } from "lucide-react";
 import { AddOrEdit } from "@/lib/auth";
 import { useLedgerData } from "@/lib/ledgersData";
-import {
-  bankBalance,
-  cashBalance,
-  dateLabel,
-  fmtAmt,
-  fmtBal,
-  inPeriod,
-  periodFor,
-  rateFor,
-  supplierBalance,
-  voucherParticulars,
-  voucherTypeMeta,
-} from "@/lib/ledgers";
+import { dateLabel, fmtAmt, fmtBal, ledgerSummary, voucherParticulars, voucherTypeMeta } from "@/lib/ledgers";
 import {
   ButtonLink,
   Card,
@@ -51,29 +39,8 @@ export default function LedgersDashboard() {
 
   const summary = useMemo(() => {
     if (!data || !L) return null;
-    const suppliers = data.suppliers.map((s) => ({ s, ...supplierBalance(s, data.vouchers, L) }));
-    // Payable = suppliers we owe (Cr balance); Dr balances are advances, not netted in.
-    const payablePkr = suppliers.reduce((sum, x) => sum + (x.pkr < 0 ? -x.pkr : 0), 0);
-    const top = suppliers
-      .filter((x) => x.pkr < 0)
-      .sort((a, b) => a.pkr - b.pkr)
-      .slice(0, 5);
-    const banks = data.banks.map((b) => ({ b, balance: bankBalance(b, data.vouchers, L) }));
-    const bankTotalPkr = banks.reduce((sum, x) => sum + x.balance * rateFor(L, x.b.currency), 0);
-    const month = periodFor("this_month");
-    const monthExpenses = data.vouchers
-      .filter((v) => v.status === "posted" && v.voucher_type === "expense" && inPeriod(v.voucher_date, month))
-      .reduce((sum, v) => sum + v.amount_pkr, 0);
     const recent = [...data.vouchers].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 10);
-    return {
-      payablePkr,
-      top,
-      banks,
-      bankTotalPkr,
-      cash: cashBalance(data.settings, data.vouchers, L),
-      monthExpenses,
-      recent,
-    };
+    return { ...ledgerSummary(data, L), recent };
   }, [data, L]);
 
   return (

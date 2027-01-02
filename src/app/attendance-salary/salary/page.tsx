@@ -11,6 +11,7 @@ import {
   SALARY_LINE_COLUMNS,
   compactPrintFontSize,
   currentMonthInput,
+  currentSalaryLine,
   daysInMonth,
   fetchCompanyPolicy,
   generateSalaryLine,
@@ -188,11 +189,7 @@ export default function SalaryPage() {
         .map((line) => {
           const employee = employees[line.employee_id];
           if (!employee) return null;
-          const editable: EditableSalaryFields = employee.time_tracking_enabled
-            ? line
-            : { ...line, short_time_deduction: 0 };
-          const derived = recalcSalaryLine(editable, employee.pay_type === "monthly");
-          return { line: { ...line, ...editable, ...derived }, employee };
+          return { line: currentSalaryLine(line, employee), employee };
         })
         .filter((r): r is { line: LineDraft; employee: EmployeeRow } => !!r)
         .sort((a, b) => a.employee.employee_code - b.employee.employee_code),
