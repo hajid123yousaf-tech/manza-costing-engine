@@ -47,7 +47,7 @@ import {
 } from "@/lib/ledgers";
 import { fetchAllPages, fetchLedgerData, type LedgerData } from "@/lib/ledgersData";
 import { ORDER_STATUSES, isOpenOrder, type Order } from "@/lib/orders";
-import { balancesOf, invoicedOf, loadShipments, tradeSummary, type ShipmentRow, type Sums } from "@/lib/trade";
+import { balancesOf, invoicedOf, loadShipments, overdueRows, overdueText, tradeSummary, type OverdueRow, type ShipmentRow, type Sums } from "@/lib/trade";
 import type { AttendanceRecord, CostSheet } from "@/lib/types";
 import { StatusPill } from "@/components/inventory/InventoryUI";
 import { ButtonLink, Card, PageHeader, Pill, SectionHeading, SerialBadge, StatusBadge, cn } from "@/components/ui";
@@ -246,7 +246,7 @@ export default function HomePage() {
   ];
   const allowedActions = actions.filter((a) => can(a.module, a.level));
 
-  const alerts = [
+  const alerts: { count: number; text: string; href: string; overdue?: OverdueRow[] }[] = [
     { count: lowStock.length, text: plural(lowStock.length, "item is", "items are") + " low on stock", href: "/inventory" },
     {
       count: ledgers?.incomplete ?? 0,
@@ -259,11 +259,17 @@ export default function HomePage() {
       href: "/ledgers/ageing",
     },
     { count: lateOrders.length, text: plural(lateOrders.length, "order is", "orders are") + " past the delivery date and not delivered", href: "/orders" },
-    { count: trade?.overdue.length ?? 0, text: plural(trade?.overdue.length ?? 0, "export payment is", "export payments are") + " overdue", href: "/trade/exports" },
+    {
+      count: trade?.overdue.length ?? 0,
+      text: plural(trade?.overdue.length ?? 0, "export payment is", "export payments are") + " overdue",
+      href: "/trade/exports",
+      overdue: overdueRows(trade?.overdue ?? []),
+    },
     {
       count: trade?.importsOverdue.length ?? 0,
       text: plural(trade?.importsOverdue.length ?? 0, "import payment is", "import payments are") + " past due",
       href: "/trade/imports",
+      overdue: overdueRows(trade?.importsOverdue ?? []),
     },
   ].filter((a) => a.count > 0);
   const alertSources = [sees.ledgers && "ledgers", sees.stock && "stock", sees.orders && "orders", sees.trade && "trade"].filter(
@@ -293,6 +299,17 @@ export default function HomePage() {
                 <Link href={a.href} className="text-[0.92rem] font-medium text-danger-ink underline underline-offset-2">
                   {a.text}
                 </Link>
+                {a.overdue ? (
+                  <ul className="mb-2 mt-1 max-h-60 space-y-1 overflow-y-auto pl-4">
+                    {a.overdue.map((r) => (
+                      <li key={r.s.id}>
+                        <Link href={`/trade/shipments/${r.s.id}`} className="text-[0.88rem] text-danger-ink hover:underline">
+                          {overdueText(r)}
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
               </li>
             ))}
           </ul>

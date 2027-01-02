@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { dateLabel, fmtAmt } from "@/lib/ledgers";
+import { dateLabel } from "@/lib/ledgers";
 import {
   DIRECTIONS,
   STAGES,
@@ -16,18 +16,11 @@ import {
   type ShipmentRow,
   type Sums,
 } from "@/lib/trade";
-import { StatusPill, TABLE_SCROLL } from "@/components/inventory/InventoryUI";
+import { StatusPill } from "@/components/inventory/InventoryUI";
+import { OverdueSection } from "@/components/trade/OverdueSection";
+import { PaymentDialog } from "@/components/trade/PaymentDialog";
 import { PaymentBadge, StageBadge, money } from "@/components/trade/TradeUI";
-import { Card, EmptyState, ErrorNote, PageHeader, Pill, SectionHeading, Spinner } from "@/components/ui";
-
-const BUCKETS = [
-  { label: "1 to 30", from: 1, to: 30 },
-  { label: "31 to 60", from: 31, to: 60 },
-  { label: "61 to 90", from: 61, to: 90 },
-  { label: "Over 90", from: 91, to: Infinity },
-];
-
-const overdueDays = (r: PaidRow) => -(r.pay.daysLeft ?? 0);
+import { Card, EmptyState, ErrorNote, PageHeader, Pill, SectionHeading, Spinner, SuccessNote } from "@/components/ui";
 
 /** Why a posted shipment needs attention. */
 function reasonsFor({ s, pay }: PaidRow): string[] {
@@ -45,6 +38,9 @@ function reasonsFor({ s, pay }: PaidRow): string[] {
 export default function TradeOverviewPage() {
   const [shipments, setShipments] = useState<ShipmentRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  /** The shipment a payment is recorded for. */
+  const [paying, setPaying] = useState<ShipmentRow | null>(null);
 
   useEffect(() => {
     void (async () => {
@@ -56,17 +52,25 @@ export default function TradeOverviewPage() {
     })();
   }, []);
 
+  async function onPaid(message: string, problem: string | null) {
+    let failed = problem;
+    try {
+      setShipments(await loadShipments());
+    } catch (e) {
+      failed = failed ?? errorText(e, "The payment was saved, but the overview could not be loaded again");
+    }
+    setError(failed);
+    setNotice(failed ? null : message);
+    setPaying(null);
+    // The message is at the top of the page.
+    if (failed) window.scrollTo({ top: 0 });
+  }
+
   const view = useMemo(() => {
     const summary = tradeSummary(shipments ?? []);
-    const { overdue, posted } = summary;
-    const buckets = BUCKETS.map((b) => balancesOf(overdue.filter((r) => overdueDays(r) >= b.from && overdueDays(r) <= b.to)));
     return {
       ...summary,
-      ageing: balancesOf(overdue).map((total) => ({
-        ...total,
-        buckets: buckets.map((sums) => sums.find((x) => x.currency === total.currency)?.amount ?? 0),
-      })),
-      attention: posted
+      attention: summary.posted
         .map((r) => ({ ...r, reasons: reasonsFor(r) }))
         .filter((r) => r.reasons.length > 0)
         .sort((a, b) => (a.pay.daysLeft ?? 1e6) - (b.pay.daysLeft ?? 1e6)),
@@ -80,6 +84,8 @@ export default function TradeOverviewPage() {
   return (
     <div>
       <PageHeader title="Import and Export" description="Shipments, documents and payments." />
+      {error ? <ErrorNote message={error} /> : null}
+      {notice ? <SuccessNote message={notice} /> : null}
 
       <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <MoneyCard label="Export receivable outstanding" sums={balancesOf(view.receivable)} note={counted(view.receivable.length)} />
@@ -90,41 +96,10 @@ export default function TradeOverviewPage() {
         <MoneyCard label="Imports arriving in next 14 days" count={view.arriving.length} sums={invoicedOf(view.arriving)} />
       </div>
 
-      <SectionHeading title="Overdue export payments by age" description="Days past the due date." />
-      <Card className="mb-8 overflow-hidden">
-        {view.ageing.length === 0 ? (
-          <p className="p-5 text-[0.9rem] text-ink-soft">Nothing is overdue.</p>
-        ) : (
-          <div className={TABLE_SCROLL}>
-            <table className="w-full text-right text-[0.9rem]">
-              <thead>
-                <tr className="text-[0.78rem] text-ink-soft">
-                  <th className="px-4 py-3 text-left font-medium">Currency</th>
-                  {BUCKETS.map((b) => (
-                    <th key={b.label} className="whitespace-nowrap px-4 py-3 font-medium">
-                      {b.label}
-                    </th>
-                  ))}
-                  <th className="px-4 py-3 font-medium">Total</th>
-                </tr>
-              </thead>
-              <tbody>
-                {view.ageing.map((r) => (
-                  <tr key={r.currency} className="border-b border-hairline tabular-nums last:border-0">
-                    <td className="px-4 py-3 text-left font-medium text-ink">{r.currency}</td>
-                    {r.buckets.map((n, i) => (
-                      <td key={BUCKETS[i].label} className="px-4 py-3 text-ink-soft">
-                        {n ? fmtAmt(n) : "-"}
-                      </td>
-                    ))}
-                    <td className="px-4 py-3 font-bold text-ink">{fmtAmt(r.amount)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Card>
+      <OverdueSection title="Overdue export payments by age" direction="export" overdue={view.overdue} onPay={setPaying} />
+      {view.importsOverdue.length > 0 ? (
+        <OverdueSection title="Overdue import payments" direction="import" overdue={view.importsOverdue} onPay={setPaying} />
+      ) : null}
 
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
         <section>
@@ -157,6 +132,7 @@ export default function TradeOverviewPage() {
           )}
         </section>
       </div>
+      {paying ? <PaymentDialog shipment={paying} onClose={() => setPaying(null)} onSaved={onPaid} /> : null}
     </div>
   );
 }

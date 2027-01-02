@@ -1,6 +1,6 @@
 import { cached, clearCache, rowsOf } from "./dataCache";
 import type { NamedItem } from "./inventory";
-import { num, round2 } from "./ledgers";
+import { fmtAmt, num, round2 } from "./ledgers";
 import { fetchAllPages } from "./ledgersData";
 import { supabase } from "./supabase";
 
@@ -120,6 +120,7 @@ export interface ShipmentRow {
   shipment_date: string | null;
   eta_date: string | null;
   invoice_no: string | null;
+  invoice_date: string | null;
   gd_no: string | null;
   bl_no: string | null;
   container_no: string | null;
@@ -156,7 +157,6 @@ export interface Shipment extends ShipmentRow {
   marks: string | null;
   gd_date: string | null;
   lc_no: string | null;
-  invoice_date: string | null;
   exchange_rate: number;
   freight: number;
   insurance: number;
@@ -389,6 +389,43 @@ export function tradeSummary(shipments: ShipmentRow[]) {
   };
 }
 
+/** Days past the due date. */
+export const AGE_BUCKETS = [
+  { label: "1 to 30", from: 1, to: 30 },
+  { label: "31 to 60", from: 31, to: 60 },
+  { label: "61 to 90", from: 61, to: 90 },
+  { label: "Over 90", from: 91, to: Infinity },
+] as const;
+
+export interface OverdueRow extends PaidRow {
+  /** Days past the due date. */
+  days: number;
+  /** The place in AGE_BUCKETS. */
+  bucket: number;
+}
+
+/** The overdue shipments of tradeSummary with their age, the oldest first. */
+export const overdueRows = (overdue: PaidRow[]): OverdueRow[] =>
+  overdue
+    .map((r) => {
+      const days = -(r.pay.daysLeft ?? 0);
+      return { ...r, days, bucket: AGE_BUCKETS.findIndex((b) => days >= b.from && days <= b.to) };
+    })
+    .sort((a, b) => b.days - a.days);
+
+/** The overdue balances of each currency, in total and by age. */
+export function overdueAgeing(rows: OverdueRow[]) {
+  const buckets = AGE_BUCKETS.map((_, i) => balancesOf(rows.filter((r) => r.bucket === i)));
+  return balancesOf(rows).map((total) => ({
+    ...total,
+    buckets: buckets.map((sums) => sums.find((x) => x.currency === total.currency)?.amount ?? 0),
+  }));
+}
+
+/** "INV-7, Buyer Ltd, balance USD 1,200.00, 12 days overdue" */
+export const overdueText = ({ s, pay, days }: OverdueRow) =>
+  [s.shipment_no, s.party_name, `balance ${s.currency} ${fmtAmt(pay.balance)}`, `${daysText(days)} overdue`].filter(Boolean).join(", ");
+
 /* ---------- Loading ---------- */
 
 /* Cached for 60 seconds: call these after every write. */
@@ -405,7 +442,7 @@ export const loadParties = () =>
   );
 
 const ROW_COLUMNS =
-  "id, shipment_no, direction, party_id, party_name, stage, shipment_date, eta_date, invoice_no, gd_no, bl_no, container_no, po_no, " +
+  "id, shipment_no, direction, party_id, party_name, stage, shipment_date, eta_date, invoice_no, invoice_date, gd_no, bl_no, container_no, po_no, " +
   "currency, invoice_amount, amount_paid, due_basis, due_date, status, created_by_email, created_at, trade_files(id)";
 
 /** Every shipment, void ones too, newest first. */
@@ -418,7 +455,7 @@ export const loadShipments = () =>
 
 const SHIPMENT_COLUMNS =
   `${ROW_COLUMNS}, order_id, delivery_date, incoterm, country, port_of_loading, port_of_discharge, transport_mode, vessel, bl_date, ` +
-  "seal_no, marks, gd_date, lc_no, invoice_date, exchange_rate, freight, insurance, customs_duty, clearing_charges, other_charges, " +
+  "seal_no, marks, gd_date, lc_no, exchange_rate, freight, insurance, customs_duty, clearing_charges, other_charges, " +
   "total_cartons, total_net_weight, total_gross_weight, total_cbm, payment_terms, payment_days, bank_details, remarks, " +
   "void_reason, voided_by_email, voided_at, inventory_doc_id, inventory_posted_at, " +
   "trade_parties(name, address, city, country, tax_id), orders(order_no), inventory_documents(id, doc_no)";
