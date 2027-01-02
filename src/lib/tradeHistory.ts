@@ -1,6 +1,6 @@
 import { dateLabel, fmtAmt, num } from "./ledgers";
 import { fetchAllPages } from "./ledgersData";
-import { DUE_BASES, modeText, stageLabel } from "./trade";
+import { DUE_BASES, methodLabel, modeText, paymentTypeLabel, stageLabel } from "./trade";
 
 type Table = "trade_shipments" | "trade_shipment_lines" | "trade_payments";
 type Snapshot = Record<string, unknown>;
@@ -35,6 +35,7 @@ export interface TradeHistory {
 /** The fields worth showing. Internal ids, stamps and the totals the database fills are left out. */
 const FIELDS: Record<Table, Record<string, string>> = {
   trade_shipments: {
+    shipment_no: "Invoice no",
     party_name: "Party",
     stage: "Stage",
     shipment_date: "Shipment date",
@@ -86,7 +87,7 @@ const FIELDS: Record<Table, Record<string, string>> = {
     cbm: "CBM",
     pack_detail: "Pack detail",
   },
-  trade_payments: { payment_date: "Date", amount: "Amount", reference: "Reference", note: "Note" },
+  trade_payments: { entry_type: "Type", payment_date: "Date", amount: "Amount", method: "Method", reference: "Reference", note: "Note" },
 };
 
 const ACTIONS = { create: "created", update: "edited", void: "voided", restore: "restored", delete: "removed" };
@@ -98,6 +99,8 @@ function valueText(field: string, v: unknown): string {
   if (field === "stage") return stageLabel(text);
   if (field === "transport_mode") return modeText(text);
   if (field === "due_basis") return DUE_BASES.find((b) => b.value === text)?.label ?? text;
+  if (field === "entry_type") return paymentTypeLabel(text === "adjustment" ? "adjustment" : "payment");
+  if (field === "method") return methodLabel(text);
   if (field === "order_id") return "an order";
   if (field === "item_id") return "an item";
   if (field === "inventory_posted_at") return dateLabel(text.slice(0, 10));
@@ -108,9 +111,9 @@ function titleOf(r: AuditRow): string {
   const row = r.new_data ?? r.old_data ?? {};
   const what =
     r.table_name === "trade_shipments"
-      ? "Shipment"
+      ? `Shipment ${String(row.shipment_no ?? "")}`
       : r.table_name === "trade_payments"
-        ? `Payment of ${fmtAmt(num(row.amount))}`
+        ? `${paymentTypeLabel(row.entry_type === "adjustment" ? "adjustment" : "payment")} of ${fmtAmt(num(row.amount))}`
         : `Line "${String(row.description ?? "")}"`;
   return `${what} ${ACTIONS[r.action] ?? r.action}`;
 }
@@ -119,8 +122,10 @@ function changesOf(r: AuditRow): HistoryEntry["changes"] {
   if (r.action !== "update") return [];
   const before = r.old_data ?? {};
   const after = r.new_data ?? {};
+  const changed = (f: string) => JSON.stringify(before[f] ?? null) !== JSON.stringify(after[f] ?? null);
   return Object.entries(FIELDS[r.table_name])
-    .filter(([f]) => JSON.stringify(before[f] ?? null) !== JSON.stringify(after[f] ?? null))
+    // The invoice no is saved in two columns. One line is enough.
+    .filter(([f]) => changed(f) && !(f === "invoice_no" && changed("shipment_no")))
     .map(([f, field]) => ({ field, from: valueText(f, before[f]), to: f === "item_id" && before[f] && after[f] ? "another item" : valueText(f, after[f]) }));
 }
 

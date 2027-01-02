@@ -111,6 +111,7 @@ export interface TradeParty {
 /** What the lists and the overview read. */
 export interface ShipmentRow {
   id: string;
+  /** The invoice number, typed by the user. Older shipments have an EX or IM number. */
   shipment_no: string;
   direction: TradeDirection;
   party_id: string | null;
@@ -125,7 +126,9 @@ export interface ShipmentRow {
   po_no: string | null;
   currency: string;
   invoice_amount: number;
+  /** The posted payments and adjustments together. */
   amount_paid: number;
+  due_basis: DueBasis;
   due_date: string | null;
   status: TradeStatus;
   created_by_email: string | null;
@@ -165,7 +168,6 @@ export interface Shipment extends ShipmentRow {
   total_gross_weight: number;
   total_cbm: number;
   payment_terms: string | null;
-  due_basis: DueBasis;
   payment_days: number;
   bank_details: string | null;
   remarks: string | null;
@@ -196,8 +198,24 @@ export interface ShipmentLine {
   pack_detail: string | null;
 }
 
+export type PaymentType = "payment" | "adjustment";
+export const paymentTypeLabel = (t: PaymentType) => (t === "adjustment" ? "Adjustment" : "Payment");
+
+export const PAYMENT_METHODS = [
+  { value: "bank_transfer", label: "Bank transfer" },
+  { value: "cash", label: "Cash" },
+  { value: "cheque", label: "Cheque" },
+  { value: "lc", label: "LC" },
+  { value: "other", label: "Other" },
+] as const;
+export type PaymentMethod = (typeof PAYMENT_METHODS)[number]["value"];
+/** Blank when no method was given. */
+export const methodLabel = (method: string | null) => PAYMENT_METHODS.find((m) => m.value === method)?.label ?? method ?? "";
+
 export interface TradePayment {
   id: string;
+  entry_type: PaymentType;
+  method: PaymentMethod | null;
   payment_date: string;
   amount: number;
   reference: string | null;
@@ -259,6 +277,18 @@ export function paymentInfo(
   if (daysLeft !== null && daysLeft < 0) return { balance, state: "overdue", daysLeft };
   return { balance, state: num(s.amount_paid) > 0 ? "partial" : "unpaid", daysLeft };
 }
+
+/** The posted payments and adjustments apart. Together they are amount_paid. */
+export function paymentSplit(payments: TradePayment[]) {
+  const sum = (type: PaymentType) =>
+    round2(payments.filter((p) => p.status === "posted" && p.entry_type === type).reduce((n, p) => n + num(p.amount), 0));
+  return { received: sum("payment"), adjustments: sum("adjustment") };
+}
+/** The money itself, without adjustments. */
+export const receivedLabel = (direction: TradeDirection) => (direction === "export" ? "Received" : "Payments made");
+
+/** The due date was typed by hand, so it no longer follows from the payment terms. */
+export const isExtended = (s: Pick<ShipmentRow, "due_basis" | "due_date">) => s.due_basis === "none" && !!s.due_date;
 
 export const daysText = (n: number) => `${n} ${n === 1 ? "day" : "days"}`;
 
@@ -376,7 +406,7 @@ export const loadParties = () =>
 
 const ROW_COLUMNS =
   "id, shipment_no, direction, party_id, party_name, stage, shipment_date, eta_date, invoice_no, gd_no, bl_no, container_no, po_no, " +
-  "currency, invoice_amount, amount_paid, due_date, status, created_by_email, created_at, trade_files(id)";
+  "currency, invoice_amount, amount_paid, due_basis, due_date, status, created_by_email, created_at, trade_files(id)";
 
 /** Every shipment, void ones too, newest first. */
 export const loadShipments = () =>
@@ -389,7 +419,7 @@ export const loadShipments = () =>
 const SHIPMENT_COLUMNS =
   `${ROW_COLUMNS}, order_id, delivery_date, incoterm, country, port_of_loading, port_of_discharge, transport_mode, vessel, bl_date, ` +
   "seal_no, marks, gd_date, lc_no, invoice_date, exchange_rate, freight, insurance, customs_duty, clearing_charges, other_charges, " +
-  "total_cartons, total_net_weight, total_gross_weight, total_cbm, payment_terms, due_basis, payment_days, bank_details, remarks, " +
+  "total_cartons, total_net_weight, total_gross_weight, total_cbm, payment_terms, payment_days, bank_details, remarks, " +
   "void_reason, voided_by_email, voided_at, inventory_doc_id, inventory_posted_at, " +
   "trade_parties(name, address, city, country, tax_id), orders(order_no), inventory_documents(id, doc_no)";
 
@@ -415,7 +445,7 @@ export async function loadShipment(id: string): Promise<LoadedShipment | null> {
     ),
     fetchAllPages<TradePayment>(
       "trade_payments",
-      "id, payment_date, amount, reference, note, status, void_reason, created_by_email, voided_by_email, voided_at",
+      "id, entry_type, method, payment_date, amount, reference, note, status, void_reason, created_by_email, voided_by_email, voided_at",
       ["payment_date", "created_at", "id"],
       (q) => q.eq("shipment_id", id),
     ),
@@ -429,4 +459,9 @@ export async function loadShipment(id: string): Promise<LoadedShipment | null> {
   return shipments[0] ? { shipment: shipments[0], lines, payments: payments.reverse(), files } : null;
 }
 
-export const errorText = (e: unknown, fallback: string) => ((e instanceof Error && e.message) || fallback).replace(/\.?$/, ".");
+/** The database refused a number that another posted shipment of the same direction has. */
+export const isNumberTaken = (e: unknown) => e instanceof Error && e.message.includes("uq_trade_shipment_no");
+export const NUMBER_TAKEN = "This number is already used by another shipment";
+
+export const errorText = (e: unknown, fallback: string) =>
+  (isNumberTaken(e) ? NUMBER_TAKEN : (e instanceof Error && e.message) || fallback).replace(/\.?$/, ".");

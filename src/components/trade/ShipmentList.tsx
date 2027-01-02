@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { Download, Paperclip } from "lucide-react";
-import { AddOrEdit } from "@/lib/auth";
+import { AddOrEdit, useAuth } from "@/lib/auth";
 import { dateLabel, inPeriod, periodFor, periodLabel, type Period } from "@/lib/ledgers";
 import { downloadReportExcel } from "@/lib/ledgersExcel";
 import {
@@ -11,6 +11,7 @@ import {
   STAGES,
   daysText,
   errorText,
+  isExtended,
   karachiToday,
   loadParties,
   loadShipments,
@@ -25,8 +26,9 @@ import {
 } from "@/lib/trade";
 import { PeriodFilter } from "@/components/ledgers/LedgerUI";
 import { Pager, SearchSelect, StatusPill, TABLE_SCROLL } from "@/components/inventory/InventoryUI";
-import { PaymentBadge, StageBadge, money } from "@/components/trade/TradeUI";
-import { Button, ButtonLink, Card, EmptyState, ErrorNote, PageHeader, Spinner, cn } from "@/components/ui";
+import { PaymentDialog } from "@/components/trade/PaymentDialog";
+import { ExtendedBadge, PaymentBadge, StageBadge, money } from "@/components/trade/TradeUI";
+import { Button, ButtonLink, Card, EmptyState, ErrorNote, PageHeader, Spinner, SuccessNote, cn } from "@/components/ui";
 
 const PAGE_SIZE = 100;
 
@@ -52,9 +54,13 @@ const paymentText = (p: PaymentInfo) =>
 /** The Exports and Imports lists. */
 export function ShipmentList({ direction }: { direction: TradeDirection }) {
   const info = DIRECTIONS[direction];
+  const canAdd = useAuth().can("trade", "add");
   const [shipments, setShipments] = useState<ShipmentRow[] | null>(null);
   const [parties, setParties] = useState<TradeParty[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  /** The shipment a payment is recorded for. */
+  const [paying, setPaying] = useState<ShipmentRow | null>(null);
   const [searchText, setSearchText] = useState("");
   const [filters, setFilters] = useState<Filters>(() => ({
     period: periodFor("all"),
@@ -79,6 +85,17 @@ export function ShipmentList({ direction }: { direction: TradeDirection }) {
       }
     })();
   }, []);
+
+  async function onPaid(message: string, problem: string | null) {
+    setError(problem);
+    setNotice(problem ? null : message);
+    try {
+      setShipments(await loadShipments());
+    } catch (e) {
+      setError(errorText(e, "The payment was saved, but the list could not be loaded again"));
+    }
+    setPaying(null);
+  }
 
   const mine = useMemo(() => {
     const today = karachiToday();
@@ -113,17 +130,16 @@ export function ShipmentList({ direction }: { direction: TradeDirection }) {
         tables: [
           {
             headers: [
-              "Shipment no", "Shipment date", "Party", "Invoice no", "Currency", "Amount", "Paid", "Balance",
+              "Invoice no", "Shipment date", "Party", "Currency", "Amount", "Paid", "Balance",
               "Due date", "Payment", "Stage", "GD no", "Status", "By",
             ],
-            numeric: [false, false, false, false, false, true, true, true, false, false, false, false, false, false],
-            widths: [14, 14, 30, 18, 10, 16, 16, 16, 14, 18, 14, 20, 10, 28],
+            numeric: [false, false, false, false, true, true, true, false, false, false, false, false, false],
+            widths: [18, 14, 30, 10, 16, 16, 16, 14, 18, 14, 20, 10, 28],
             rows: rows.map(({ s, pay }) => ({
               cells: [
                 s.shipment_no,
                 s.shipment_date ? dateLabel(s.shipment_date) : "",
                 s.party_name,
-                s.invoice_no,
                 s.currency,
                 s.invoice_amount,
                 s.amount_paid,
@@ -145,6 +161,18 @@ export function ShipmentList({ direction }: { direction: TradeDirection }) {
 
   const th = "whitespace-nowrap px-4 py-3 font-medium";
   const td = "whitespace-nowrap px-4 py-3";
+  const payButton = ({ s, pay }: { s: ShipmentRow; pay: PaymentInfo }, className: string) =>
+    canAdd && s.status === "posted" && pay.balance > 0 ? (
+      <Button
+        className={cn("px-3 py-1 text-[0.84rem]", className)}
+        onClick={() => {
+          setNotice(null);
+          setPaying(s);
+        }}
+      >
+        Record payment
+      </Button>
+    ) : null;
   return (
     <div>
       <PageHeader title={info.list} description={`${info.label} shipments, newest first.`}>
@@ -158,6 +186,7 @@ export function ShipmentList({ direction }: { direction: TradeDirection }) {
         </AddOrEdit>
       </PageHeader>
       {error ? <ErrorNote message={error} /> : null}
+      {notice ? <SuccessNote message={notice} /> : null}
 
       <Card className="mb-5 p-5">
         <div className="flex flex-col gap-4">
@@ -193,13 +222,13 @@ export function ShipmentList({ direction }: { direction: TradeDirection }) {
             <input
               className="field"
               placeholder="Search numbers"
-              title="Shipment, invoice, GD, BL, container or PO number"
+              title="Invoice, GD, BL, container or PO number"
               value={searchText}
               onChange={(e) => {
                 setSearchText(e.target.value);
                 set({});
               }}
-              aria-label="Search shipment, invoice, GD, BL, container or PO number"
+              aria-label="Search invoice, GD, BL, container or PO number"
             />
           </div>
         </div>
@@ -216,25 +245,28 @@ export function ShipmentList({ direction }: { direction: TradeDirection }) {
         <>
           <div className="space-y-3 md:hidden">
             {shown.map(({ s, pay }) => (
-              <Link
+              <div
                 key={s.id}
-                href={`/trade/shipments/${s.id}`}
-                className={cn("block rounded-2xl border border-hairline bg-surface p-4 text-[0.88rem]", s.status === "void" && "opacity-60")}
+                className={cn("rounded-2xl border border-hairline bg-surface p-4 text-[0.88rem]", s.status === "void" && "opacity-60")}
               >
-                <span className="mb-1 flex items-center justify-between gap-3">
-                  <span className="text-[1rem] font-semibold text-ink">{s.shipment_no}</span>
-                  {s.status === "void" ? <StatusPill status="void" /> : <PaymentBadge info={pay} />}
-                </span>
-                <span className="block text-ink">{s.party_name || "-"}</span>
-                <span className="block text-ink">
-                  {money(s.currency, s.invoice_amount)}, balance {money(s.currency, pay.balance)}
-                </span>
-                <span className="mt-1 flex flex-wrap items-center gap-2 text-ink-soft">
-                  <StageBadge stage={s.stage} />
-                  <FileCount n={s.trade_files.length} />
-                  {s.due_date ? `Due ${dateLabel(s.due_date)}` : null}
-                </span>
-              </Link>
+                <Link href={`/trade/shipments/${s.id}`} className="block">
+                  <span className="mb-1 flex items-center justify-between gap-3">
+                    <span className="text-[1rem] font-semibold text-ink">{s.shipment_no}</span>
+                    {s.status === "void" ? <StatusPill status="void" /> : <PaymentBadge info={pay} />}
+                  </span>
+                  <span className="block text-ink">{s.party_name || "-"}</span>
+                  <span className="block text-ink">
+                    {money(s.currency, s.invoice_amount)}, balance {money(s.currency, pay.balance)}
+                  </span>
+                  <span className="mt-1 flex flex-wrap items-center gap-2 text-ink-soft">
+                    <StageBadge stage={s.stage} />
+                    <FileCount n={s.trade_files.length} />
+                    {s.due_date ? `Due ${dateLabel(s.due_date)}` : null}
+                    {isExtended(s) ? <ExtendedBadge /> : null}
+                  </span>
+                </Link>
+                {payButton({ s, pay }, "mt-3")}
+              </div>
             ))}
           </div>
           <Card className="hidden overflow-hidden md:block">
@@ -242,10 +274,9 @@ export function ShipmentList({ direction }: { direction: TradeDirection }) {
               <table className="w-full text-left text-[0.88rem]">
                 <thead>
                   <tr className="text-[0.78rem] text-ink-soft">
-                    <th className={th}>Shipment no</th>
+                    <th className={th}>Invoice no</th>
                     <th className={th}>Shipment date</th>
                     <th className={th}>Party</th>
-                    <th className={th}>Invoice no</th>
                     <th className={cn(th, "text-right")}>Amount</th>
                     <th className={cn(th, "text-right")}>Paid</th>
                     <th className={cn(th, "text-right")}>Balance</th>
@@ -254,6 +285,7 @@ export function ShipmentList({ direction }: { direction: TradeDirection }) {
                     <th className={th}>Stage</th>
                     <th className={th}>GD no</th>
                     <th className={th}>By</th>
+                    <th className={th} />
                   </tr>
                 </thead>
                 <tbody>
@@ -267,17 +299,19 @@ export function ShipmentList({ direction }: { direction: TradeDirection }) {
                       </td>
                       <td className={cn(td, "text-ink-soft")}>{s.shipment_date ? dateLabel(s.shipment_date) : "-"}</td>
                       <td className="min-w-[10rem] px-4 py-3 text-ink">{s.party_name || "-"}</td>
-                      <td className={cn(td, "text-ink-soft")}>{s.invoice_no || "-"}</td>
                       <td className={cn(td, "text-right tabular-nums text-ink")}>{money(s.currency, s.invoice_amount)}</td>
                       <td className={cn(td, "text-right tabular-nums text-ink-soft")}>{money(s.currency, s.amount_paid)}</td>
                       <td className={cn(td, "text-right font-medium tabular-nums text-ink")}>{money(s.currency, pay.balance)}</td>
-                      <td className={cn(td, "text-ink-soft")}>{s.due_date ? dateLabel(s.due_date) : "-"}</td>
+                      <td className={cn(td, "text-ink-soft")}>
+                        {s.due_date ? dateLabel(s.due_date) : "-"} {isExtended(s) ? <ExtendedBadge /> : null}
+                      </td>
                       <td className={td}>{s.status === "void" ? <StatusPill status="void" /> : <PaymentBadge info={pay} />}</td>
                       <td className={td}>
                         <StageBadge stage={s.stage} />
                       </td>
                       <td className={cn(td, "text-ink-soft")}>{s.gd_no || "-"}</td>
                       <td className={cn(td, "text-[0.82rem] text-ink-soft")}>{s.created_by_email || "-"}</td>
+                      <td className={cn(td, "py-2 text-right")}>{payButton({ s, pay }, "")}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -287,6 +321,7 @@ export function ShipmentList({ direction }: { direction: TradeDirection }) {
           <Pager page={filters.page} pageSize={PAGE_SIZE} count={rows.length} onChange={(page) => set({ page })} />
         </>
       )}
+      {paying ? <PaymentDialog shipment={paying} onClose={() => setPaying(null)} onSaved={onPaid} /> : null}
     </div>
   );
 }

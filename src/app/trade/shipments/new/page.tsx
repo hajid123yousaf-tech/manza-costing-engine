@@ -37,8 +37,8 @@ export default function NewShipmentPage() {
         title={`New ${info.label}`}
         description={
           copied
-            ? `Copied from ${copied.shipment_no}. Document numbers, dates and costs start empty.`
-            : "The shipment number is given automatically when you save."
+            ? `Copied from ${copied.shipment_no}. Invoice no, document numbers, dates and costs start empty.`
+            : `The shipment is listed under its ${start.direction === "import" ? "supplier invoice no" : "invoice no"}.`
         }
       >
         <ButtonLink href={info.href} variant="ghost">

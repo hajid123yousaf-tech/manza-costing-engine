@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import Image from "next/image";
 import { amountInWords } from "@/lib/amountInWords";
 import { fmtAmt, num, round2 } from "@/lib/ledgers";
@@ -10,12 +10,17 @@ import {
   daysText,
   landedCost,
   lineTotals,
+  methodLabel,
   modeText,
   paymentInfo,
+  paymentSplit,
+  paymentTypeLabel,
+  receivedLabel,
   stageLabel,
   type LoadedShipment,
   type Shipment,
   type ShipmentLine,
+  type TradePayment,
 } from "@/lib/trade";
 import { longDate } from "@/components/QuotationDocument";
 
@@ -215,7 +220,7 @@ function CommercialInvoice({ shipment: s, lines }: LoadedShipment) {
   const totals = lineTotals(lines);
   const unit = commonUnit(lines);
   const details = [
-    { label: "Invoice no", value: s.invoice_no },
+    { label: "Invoice no", value: s.shipment_no },
     { label: "Invoice date", value: dateText(s.invoice_date) },
     { label: "PO no", value: s.po_no },
     { label: "LC no", value: s.lc_no },
@@ -283,7 +288,7 @@ function PackingList({ shipment: s, lines }: LoadedShipment) {
   const totals = lineTotals(lines);
   const unit = commonUnit(lines);
   const details = [
-    { label: "Invoice no", value: s.invoice_no },
+    { label: "Invoice no", value: s.shipment_no },
     { label: "Invoice date", value: dateText(s.invoice_date) },
     { label: "Shipping marks", value: s.marks },
   ];
@@ -319,7 +324,67 @@ function PackingList({ shipment: s, lines }: LoadedShipment) {
 
 /* ---------- Shipment summary ---------- */
 
-function ShipmentSummary({ shipment: s, lines }: LoadedShipment) {
+const paymentsHeight = (rows: TradePayment[]) =>
+  38 + rows.reduce((h, p) => h + 2.6 + TEXT_LINE * Math.max(textLines(p.reference, 20), textLines(p.note, 30)), 0);
+
+/** The posted payments and adjustments. The totals of `all` follow when it is given. */
+function PaymentsBlock({ shipment: s, rows, all }: { shipment: Shipment; rows: TradePayment[]; all: TradePayment[] | null }) {
+  const split = all ? paymentSplit(all) : null;
+  const totals = split
+    ? [
+        { label: `Total ${receivedLabel(s.direction).toLowerCase()}`, amount: split.received },
+        { label: "Total adjustments", amount: split.adjustments },
+        { label: "Balance", amount: paymentInfo(s).balance },
+      ]
+    : [];
+  const cell = "px-2 py-1";
+  return (
+    <div className="mt-4">
+      <Heading>Payments</Heading>
+      <table className="w-full border-collapse border-b-2 border-[#1F3A5F] text-[0.74rem]">
+        <thead>
+          <tr className="bg-[#1F3A5F] text-left font-bold text-white">
+            {["Date", "Type", "Method", "Reference", "Note"].map((h) => (
+              <th key={h} className="px-2 py-1.5">
+                {h}
+              </th>
+            ))}
+            <th className="px-2 py-1.5 text-right">Amount ({s.currency})</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((p, i) => (
+            <tr key={p.id} className={i % 2 === 1 ? "bg-[#EEF2F8] align-top" : "bg-white align-top"}>
+              <td className={`${cell} whitespace-nowrap`}>{dateText(p.payment_date)}</td>
+              <td className={cell}>{paymentTypeLabel(p.entry_type)}</td>
+              <td className={`${cell} whitespace-nowrap`}>{methodLabel(p.method) || "-"}</td>
+              <td className={`${cell} break-words`}>{p.reference || "-"}</td>
+              <td className={`${cell} break-words`}>{p.note || "-"}</td>
+              <td className={`${cell} whitespace-nowrap text-right tabular-nums`}>{fmtAmt(num(p.amount))}</td>
+            </tr>
+          ))}
+          {rows.length === 0 ? (
+            <tr>
+              <td className={cell} colSpan={6}>
+                No payments recorded.
+              </td>
+            </tr>
+          ) : null}
+          {totals.map((t, i) => (
+            <tr key={t.label} className={`font-bold text-[#1F3A5F] ${i === 0 ? "border-t-2 border-[#1F3A5F]" : ""}`}>
+              <td className={cell} colSpan={5}>
+                {t.label}
+              </td>
+              <td className={`${cell} whitespace-nowrap text-right tabular-nums`}>{fmtAmt(t.amount)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function ShipmentSummary({ shipment: s, lines, payments }: LoadedShipment) {
   const pay = paymentInfo(s);
   const totals = lineTotals(lines);
   const unit = commonUnit(lines);
@@ -332,93 +397,119 @@ function ShipmentSummary({ shipment: s, lines }: LoadedShipment) {
     { label: `Invoice amount (${amount(s.invoice_amount)} at ${num(s.exchange_rate)})`, value: fmtAmt(landed.goods) },
     ...COSTS.map((c) => ({ label: c.label, value: fmtAmt(num(s[c.key])) })),
   ];
+  const blocks = [
+    {
+      title: "Shipment",
+      items: [
+        { label: "Type", value: DIRECTIONS[s.direction].label },
+        { label: "Stage", value: stageLabel(s.stage) },
+        { label: DIRECTIONS[s.direction].partyLabel, value: s.party_name },
+        { label: "Country", value: s.country },
+        { label: "PO no", value: s.po_no },
+        { label: "Incoterm", value: s.incoterm },
+        { label: "Transport mode", value: modeText(s.transport_mode) },
+        { label: "Shipment date", value: dateText(s.shipment_date) },
+        { label: "Port of loading", value: s.port_of_loading },
+        { label: "ETA", value: dateText(s.eta_date) },
+        { label: "Port of discharge", value: s.port_of_discharge },
+        { label: s.direction === "export" ? "Delivery date" : "Arrival date", value: dateText(s.delivery_date) },
+      ],
+    },
+    {
+      title: "Documents",
+      items: [
+        { label: "Invoice no and date", value: withDate(s.shipment_no, s.invoice_date) },
+        { label: "BL no and date", value: withDate(s.bl_no, s.bl_date) },
+        { label: "GD no and date", value: withDate(s.gd_no, s.gd_date) },
+        { label: "LC no", value: s.lc_no },
+        { label: "Vessel", value: s.vessel },
+        { label: "Container no", value: s.container_no },
+        { label: "Seal no", value: s.seal_no },
+        { label: "Shipping marks", value: s.marks },
+      ],
+    },
+    {
+      title: "Goods",
+      items: [
+        { label: "Lines", value: String(lines.length) },
+        { label: "Quantity", value: quantity },
+        { label: "Cartons", value: qtyText(totals.cartons) },
+        { label: "CBM", value: qtyText(totals.cbm) },
+        { label: "Net weight (kg)", value: qtyText(totals.net_weight) },
+        { label: "Gross weight (kg)", value: qtyText(totals.gross_weight) },
+      ],
+    },
+    {
+      title: "Payment",
+      items: [
+        { label: "Invoice amount", value: amount(s.invoice_amount) },
+        { label: "Payment terms", value: s.payment_terms },
+        { label: "Paid", value: amount(s.amount_paid) },
+        { label: "Due date", value: dateText(s.due_date) },
+        { label: "Balance", value: amount(pay.balance) },
+        { label: "Payment status", value: status },
+        { label: "Exchange rate", value: `${num(s.exchange_rate)} PKR` },
+      ],
+    },
+  ];
+  // The payments go on pages of their own when they do not fit below the rest.
+  const posted = payments.filter((p) => p.status === "posted").reverse();
+  const used =
+    blocks.reduce((h, b) => h + 5 + pairsHeight(b.items), 0) +
+    (s.direction === "import" ? 9 + 6.5 * (costRows.length + 2) : 0) +
+    (s.remarks ? 9 + TEXT_LINE * textLines(s.remarks, 95) : 0);
+  const fits = posted.length === 0 || used + paymentsHeight(posted) <= PAGE_SPACE;
+  const ownPages: TradePayment[][] = [];
+  if (!fits) for (let n = 0; n < posted.length; n += 20) ownPages.push(posted.slice(n, n + 20));
+  const pages = 1 + ownPages.length;
   return (
-    <Sheet title="SHIPMENT SUMMARY" shipment={s} page={1} pages={1}>
-      <Heading>Shipment</Heading>
-      <Pairs
-        items={[
-          { label: "Type", value: DIRECTIONS[s.direction].label },
-          { label: "Stage", value: stageLabel(s.stage) },
-          { label: DIRECTIONS[s.direction].partyLabel, value: s.party_name },
-          { label: "Country", value: s.country },
-          { label: "PO no", value: s.po_no },
-          { label: "Incoterm", value: s.incoterm },
-          { label: "Transport mode", value: modeText(s.transport_mode) },
-          { label: "Shipment date", value: dateText(s.shipment_date) },
-          { label: "Port of loading", value: s.port_of_loading },
-          { label: "ETA", value: dateText(s.eta_date) },
-          { label: "Port of discharge", value: s.port_of_discharge },
-          { label: s.direction === "export" ? "Delivery date" : "Arrival date", value: dateText(s.delivery_date) },
-        ]}
-      />
-      <Heading>Documents</Heading>
-      <Pairs
-        items={[
-          { label: "Invoice no and date", value: withDate(s.invoice_no, s.invoice_date) },
-          { label: "BL no and date", value: withDate(s.bl_no, s.bl_date) },
-          { label: "GD no and date", value: withDate(s.gd_no, s.gd_date) },
-          { label: "LC no", value: s.lc_no },
-          { label: "Vessel", value: s.vessel },
-          { label: "Container no", value: s.container_no },
-          { label: "Seal no", value: s.seal_no },
-          { label: "Shipping marks", value: s.marks },
-        ]}
-      />
-      <Heading>Goods</Heading>
-      <Pairs
-        items={[
-          { label: "Lines", value: String(lines.length) },
-          { label: "Quantity", value: quantity },
-          { label: "Cartons", value: qtyText(totals.cartons) },
-          { label: "CBM", value: qtyText(totals.cbm) },
-          { label: "Net weight (kg)", value: qtyText(totals.net_weight) },
-          { label: "Gross weight (kg)", value: qtyText(totals.gross_weight) },
-        ]}
-      />
-      <Heading>Payment</Heading>
-      <Pairs
-        items={[
-          { label: "Invoice amount", value: amount(s.invoice_amount) },
-          { label: "Payment terms", value: s.payment_terms },
-          { label: "Paid", value: amount(s.amount_paid) },
-          { label: "Due date", value: dateText(s.due_date) },
-          { label: "Balance", value: amount(pay.balance) },
-          { label: "Payment status", value: status },
-          { label: "Exchange rate", value: `${num(s.exchange_rate)} PKR` },
-        ]}
-      />
-      {s.direction === "import" ? (
-        <>
-          <Heading>Landed cost (PKR)</Heading>
-          <table className="w-full border-collapse border-b-2 border-[#1F3A5F] text-[0.76rem]">
-            <tbody>
-              {costRows.map((r, i) => (
-                <tr key={r.label} className={i % 2 === 1 ? "bg-[#EEF2F8]" : "bg-white"}>
-                  <td className="px-2 py-1">{r.label}</td>
-                  <td className="whitespace-nowrap px-2 py-1 text-right tabular-nums">{r.value}</td>
+    <>
+      <Sheet title="SHIPMENT SUMMARY" shipment={s} page={1} pages={pages}>
+        {blocks.map((b) => (
+          <Fragment key={b.title}>
+            <Heading>{b.title}</Heading>
+            <Pairs items={b.items} />
+          </Fragment>
+        ))}
+        {s.direction === "import" ? (
+          <>
+            <Heading>Landed cost (PKR)</Heading>
+            <table className="w-full border-collapse border-b-2 border-[#1F3A5F] text-[0.76rem]">
+              <tbody>
+                {costRows.map((r, i) => (
+                  <tr key={r.label} className={i % 2 === 1 ? "bg-[#EEF2F8]" : "bg-white"}>
+                    <td className="px-2 py-1">{r.label}</td>
+                    <td className="whitespace-nowrap px-2 py-1 text-right tabular-nums">{r.value}</td>
+                  </tr>
+                ))}
+                <tr className="border-t-2 border-[#1F3A5F] font-bold text-[#1F3A5F]">
+                  <td className="px-2 py-1.5">Total landed cost</td>
+                  <td className="whitespace-nowrap px-2 py-1.5 text-right tabular-nums">{fmtAmt(landed.total)}</td>
                 </tr>
-              ))}
-              <tr className="border-t-2 border-[#1F3A5F] font-bold text-[#1F3A5F]">
-                <td className="px-2 py-1.5">Total landed cost</td>
-                <td className="whitespace-nowrap px-2 py-1.5 text-right tabular-nums">{fmtAmt(landed.total)}</td>
-              </tr>
-              <tr className="font-bold text-[#1F3A5F]">
-                <td className="px-2 py-1.5">Average landed cost per {unit ?? "unit"}</td>
-                <td className="whitespace-nowrap px-2 py-1.5 text-right tabular-nums">
-                  {unit && totals.quantity > 0 ? fmtAmt(round2(landed.total / totals.quantity)) : "Mixed units"}
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </>
-      ) : null}
-      {s.remarks ? (
-        <div className="mt-4 text-[0.76rem]">
-          <Heading>Remarks</Heading>
-          <p className="whitespace-pre-line break-words">{s.remarks}</p>
-        </div>
-      ) : null}
-    </Sheet>
+                <tr className="font-bold text-[#1F3A5F]">
+                  <td className="px-2 py-1.5">Average landed cost per {unit ?? "unit"}</td>
+                  <td className="whitespace-nowrap px-2 py-1.5 text-right tabular-nums">
+                    {unit && totals.quantity > 0 ? fmtAmt(round2(landed.total / totals.quantity)) : "Mixed units"}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </>
+        ) : null}
+        {s.remarks ? (
+          <div className="mt-4 text-[0.76rem]">
+            <Heading>Remarks</Heading>
+            <p className="whitespace-pre-line break-words">{s.remarks}</p>
+          </div>
+        ) : null}
+        {fits ? <PaymentsBlock shipment={s} rows={posted} all={posted} /> : null}
+      </Sheet>
+      {ownPages.map((rows, p) => (
+        <Sheet key={p} title="SHIPMENT SUMMARY" shipment={s} page={p + 2} pages={pages}>
+          <PaymentsBlock shipment={s} rows={rows} all={p === ownPages.length - 1 ? posted : null} />
+        </Sheet>
+      ))}
+    </>
   );
 }
 

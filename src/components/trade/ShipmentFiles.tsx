@@ -49,7 +49,7 @@ export function DocumentChecklist({ data, onChanged }: { data: LoadedShipment; o
 
   /** What counts as done without a file. */
   const numbers: Partial<Record<FileType, string | null>> = {
-    commercial_invoice: s.invoice_no,
+    commercial_invoice: s.shipment_no,
     bill_of_lading: s.bl_no,
     gd: s.gd_no,
     lc: s.lc_no,

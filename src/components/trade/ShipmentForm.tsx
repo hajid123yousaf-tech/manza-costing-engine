@@ -16,6 +16,7 @@ import {
   DIRECTIONS,
   DUE_BASES,
   INCOTERMS,
+  NUMBER_TAKEN,
   PAYMENT_TERMS,
   STAGES,
   TRANSPORT_MODES,
@@ -24,6 +25,7 @@ import {
   dueDateOf,
   errorText,
   isDate,
+  isNumberTaken,
   landedCost,
   lineAmount,
   lineTotals,
@@ -124,6 +126,8 @@ function initialForm(direction: TradeDirection, refs: Refs, from: LoadedShipment
     payment_days: String(s?.payment_days ?? 0),
   } as FormState;
   for (const k of TEXT_KEYS) form[k] = s?.[k] ?? "";
+  // The invoice no is the number of the shipment.
+  form.invoice_no = s?.shipment_no ?? "";
   for (const k of DATE_KEYS) form[k] = s?.[k] ?? "";
   for (const c of COSTS) form[c.key] = s ? numberText(s[c.key]) : "";
   if (!s) {
@@ -149,6 +153,7 @@ function toRow(f: FormState, direction: TradeDirection) {
     payment_days: Number(f.payment_days || 0),
   };
   for (const k of TEXT_KEYS) row[k] = orNull(f[k]);
+  row.shipment_no = row.invoice_no;
   for (const k of DATE_KEYS) if (k !== "due_date" || f.due_basis === "none") row[k] = f[k] || null;
   if (direction === "import") for (const c of COSTS) row[c.key] = Number(f[c.key] || 0);
   return row;
@@ -362,6 +367,8 @@ function FormBody({
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** The number the database refused. */
+  const [takenNo, setTakenNo] = useState<string | null>(null);
   const [orderNote, setOrderNote] = useState<string | null>(null);
 
   const dirty = useMemo(() => differs(form, start.form) || differs(lines, start.lines), [form, lines, start]);
@@ -369,7 +376,7 @@ function FormBody({
     copyFrom ? `shipment-copy:${copyFrom.shipment.id}` : `shipment-${direction}`,
     { form, lines, terms },
     (v) => {
-      setForm(v.form);
+      setForm((f) => (locked ? { ...v.form, invoice_no: f.invoice_no } : v.form));
       setTerms(v.terms);
       if (locked) return;
       setLines(v.lines);
@@ -474,7 +481,9 @@ function FormBody({
   const filled = lines.filter((l) => !isBlank(l));
   const dateProblem = (key: DateKey) => (form[key] && !isDate(form[key]) ? "Enter a date from the year 2000 or later." : undefined);
   const notNegative = (text: string) => (Number(text || 0) >= 0 ? undefined : "Must be zero or more.");
+  const invoiceNo = form.invoice_no.trim();
   const problems = {
+    invoice_no: !invoiceNo ? `Enter the ${isImport ? "supplier invoice no" : "invoice no"}.` : undefined,
     party_id: form.party_id ? undefined : "Choose a party.",
     exchange_rate: Number(form.exchange_rate) > 0 ? undefined : "Enter a rate above 0.",
     payment_days: /^\d{1,4}$/.test(form.payment_days || "0") ? undefined : "Enter a whole number of days.",
@@ -552,11 +561,13 @@ function FormBody({
   async function save() {
     setTried(true);
     setError(null);
+    setTakenNo(null);
     if (invalid) return;
     setBusy(true);
     try {
       await (existing ? edit(existing) : create());
     } catch (e) {
+      if (isNumberTaken(e)) setTakenNo(invoiceNo);
       setError(errorText(e, "The shipment could not be saved"));
     } finally {
       clearShipments();
@@ -612,6 +623,15 @@ function FormBody({
         <div className="min-w-0 space-y-5">
           <FormSection id="basics" title="Basics">
             <div className={grid}>
+              <div className="sm:col-span-2">
+                <Field
+                  label={isImport ? "Supplier invoice no" : "Invoice no"}
+                  hint={locked ? "Unpost from inventory to change the number" : undefined}
+                >
+                  <input className="field" value={form.invoice_no} readOnly={locked} onChange={(e) => set({ invoice_no: e.target.value })} />
+                  {invoiceNo && invoiceNo === takenNo ? <Problem text={NUMBER_TAKEN} /> : shownProblem("invoice_no")}
+                </Field>
+              </div>
               <div className="sm:col-span-2">
                 <div className="flex items-end gap-2">
                   <div className="min-w-0 flex-1">
@@ -725,7 +745,6 @@ function FormBody({
 
           <FormSection id="documents" title="Documents and customs">
             <div className={grid}>
-              {text("invoice_no", "Invoice no")}
               {date("invoice_date", "Invoice date")}
               {text("bl_no", "BL no")}
               {date("bl_date", "BL date")}

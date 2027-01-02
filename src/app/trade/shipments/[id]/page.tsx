@@ -18,13 +18,16 @@ import {
   commonUnit,
   daysText,
   errorText,
-  isDate,
-  karachiToday,
+  isExtended,
   landedCost,
   lineTotals,
   loadShipment,
+  methodLabel,
   modeText,
   paymentInfo,
+  paymentSplit,
+  paymentTypeLabel,
+  receivedLabel,
   stageLabel,
   type LoadedShipment,
   type Shipment,
@@ -33,14 +36,14 @@ import {
 } from "@/lib/trade";
 import { loadTradeHistory, type TradeHistory } from "@/lib/tradeHistory";
 import { usePrintMode } from "@/components/ledgers/LedgerUI";
-import { Dialog, StatusPill, TABLE_SCROLL, Tabs, VoidDialog } from "@/components/inventory/InventoryUI";
-import { useFormDraft } from "@/lib/useFormDraft";
-import { DraftBanner } from "@/components/DraftBanner";
+import { StatusPill, TABLE_SCROLL, Tabs, VoidDialog } from "@/components/inventory/InventoryUI";
 import { DocumentChecklist } from "@/components/trade/ShipmentFiles";
+import { ExtendDueDateDialog } from "@/components/trade/ExtendDueDateDialog";
+import { PaymentDialog } from "@/components/trade/PaymentDialog";
 import { InventoryTab } from "@/components/trade/ShipmentInventory";
 import { ShipmentPrint, type TradePrint } from "@/components/trade/ShipmentPrints";
-import { Details, PaymentBadge, money } from "@/components/trade/TradeUI";
-import { Button, ButtonLink, Card, ErrorNote, Field, PageHeader, Pill, Spinner, SuccessNote, cn } from "@/components/ui";
+import { Details, ExtendedBadge, PaymentBadge, money } from "@/components/trade/TradeUI";
+import { Button, ButtonLink, Card, ErrorNote, PageHeader, Pill, Spinner, SuccessNote, cn } from "@/components/ui";
 
 const SAVED_MESSAGES: Record<string, string> = { new: "Shipment saved.", edit: "Changes saved." };
 
@@ -53,7 +56,7 @@ const TABS: { value: Tab; label: string }[] = [
   { value: "history", label: "History" },
 ];
 
-type OpenDialog = { kind: "void" } | { kind: "pay" } | { kind: "voidPayment"; payment: TradePayment } | null;
+type OpenDialog = { kind: "void" } | { kind: "pay"; payment?: TradePayment } | { kind: "extend" } | { kind: "voidPayment"; payment: TradePayment } | null;
 
 export default function ShipmentPage() {
   const { id } = useParams<{ id: string }>();
@@ -179,6 +182,11 @@ export default function ShipmentPage() {
                 </ButtonLink>
               </>
             ) : null}
+            {canAdd && posted ? (
+              <Button variant="primary" disabled={busy} onClick={() => setDialog({ kind: "pay" })}>
+                Record payment
+              </Button>
+            ) : null}
           </div>
         </PageHeader>
 
@@ -224,6 +232,18 @@ export default function ShipmentPage() {
                 {pay.daysLeft < 0 ? `${daysText(-pay.daysLeft)} overdue` : pay.daysLeft === 0 ? "Due today" : `in ${daysText(pay.daysLeft)}`}
               </span>
             ) : null}
+            {isExtended(s) ? (
+              <span className="ml-2">
+                <ExtendedBadge />
+              </span>
+            ) : null}
+            {canEdit && posted && s.due_date ? (
+              <div className="mt-2">
+                <Button className="px-3 py-1 text-[0.84rem]" disabled={busy} onClick={() => setDialog({ kind: "extend" })}>
+                  Extend due date
+                </Button>
+              </div>
+            ) : null}
           </Stat>
         </div>
 
@@ -247,6 +267,7 @@ export default function ShipmentPage() {
             payments={payments}
             busy={busy}
             onRecord={canAdd && posted ? () => setDialog({ kind: "pay" }) : undefined}
+            onEdit={canEdit && posted ? (payment) => setDialog({ kind: "pay", payment }) : undefined}
             onVoid={canEdit ? (payment) => setDialog({ kind: "voidPayment", payment }) : undefined}
             onRestore={
               canEdit
@@ -270,7 +291,7 @@ export default function ShipmentPage() {
       {dialog?.kind === "voidPayment" ? (
         <VoidDialog
           title="Void payment"
-          text={`Void the payment of ${money(s.currency, dialog.payment.amount)} from ${dateLabel(dialog.payment.payment_date)}?`}
+          text={`Void the ${paymentTypeLabel(dialog.payment.entry_type).toLowerCase()} of ${money(s.currency, dialog.payment.amount)} from ${dateLabel(dialog.payment.payment_date)}?`}
           confirmLabel="Void payment"
           onVoid={(reason) => change("trade_payments", dialog.payment.id, { status: "void", void_reason: reason }, "Payment voided.")}
           onClose={() => setDialog(null)}
@@ -279,14 +300,27 @@ export default function ShipmentPage() {
       {dialog?.kind === "pay" ? (
         <PaymentDialog
           shipment={s}
-          balance={pay.balance}
+          payment={dialog.payment}
           onClose={() => setDialog(null)}
-          onSaved={async () => {
-            clearShipments();
+          onSaved={async (message, problem) => {
+            setError(null);
             await load();
             setDialog(null);
+            setNotice(problem ? null : message);
+            if (problem) setError(problem);
+          }}
+        />
+      ) : null}
+      {dialog?.kind === "extend" && s.due_date ? (
+        <ExtendDueDateDialog
+          shipment={s}
+          dueDate={s.due_date}
+          onClose={() => setDialog(null)}
+          onSaved={async (message) => {
             setError(null);
-            setNotice("Payment recorded.");
+            await load();
+            setDialog(null);
+            setNotice(message);
           }}
         />
       ) : null}
@@ -484,6 +518,7 @@ function PaymentsTab({
   payments,
   busy,
   onRecord,
+  onEdit,
   onVoid,
   onRestore,
 }: {
@@ -492,11 +527,26 @@ function PaymentsTab({
   busy: boolean;
   /** Left out when the user may not do it. */
   onRecord?: () => void;
+  onEdit?: (p: TradePayment) => void;
   onVoid?: (p: TradePayment) => void;
   onRestore?: (p: TradePayment) => void;
 }) {
+  const split = paymentSplit(payments);
   return (
     <>
+      <dl className="mb-3 flex flex-wrap gap-x-8 gap-y-2 text-[0.9rem]">
+        {[
+          { label: "Invoice amount", amount: num(s.invoice_amount) },
+          { label: receivedLabel(s.direction), amount: split.received },
+          { label: "Adjustments", amount: split.adjustments },
+          { label: "Balance", amount: paymentInfo(s).balance },
+        ].map((x) => (
+          <div key={x.label} className="flex gap-2">
+            <dt className="text-ink-soft">{x.label}:</dt>
+            <dd className="font-semibold tabular-nums text-ink">{money(s.currency, x.amount)}</dd>
+          </div>
+        ))}
+      </dl>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <p className="text-[0.86rem] text-ink-soft">For information only. Payments here do not post to the cash or bank ledgers.</p>
         {onRecord ? (
@@ -511,6 +561,8 @@ function PaymentsTab({
             <thead>
               <tr className="text-[0.78rem] text-ink-soft">
                 <th className="px-4 py-3 font-medium">Date</th>
+                <th className="px-4 py-3 font-medium">Type</th>
+                <th className="px-4 py-3 font-medium">Method</th>
                 <th className="px-4 py-3 text-right font-medium">Amount ({s.currency})</th>
                 <th className="px-4 py-3 font-medium">Reference</th>
                 <th className="px-4 py-3 font-medium">Note</th>
@@ -526,6 +578,10 @@ function PaymentsTab({
                 return (
                   <tr key={p.id} className="border-b border-hairline align-top last:border-0">
                     <td className={cn(cell, "whitespace-nowrap")}>{dateLabel(p.payment_date)}</td>
+                    <td className={cn("px-4 py-2.5", isVoid && "opacity-60")}>
+                      <Pill tone={p.entry_type === "payment" ? "mint" : "neutral"}>{paymentTypeLabel(p.entry_type)}</Pill>
+                    </td>
+                    <td className={cn(cell, "whitespace-nowrap")}>{methodLabel(p.method) || "-"}</td>
                     <td className={cn(cell, "whitespace-nowrap text-right font-medium tabular-nums")}>{fmtAmt(num(p.amount))}</td>
                     <td className={cell}>{p.reference || "-"}</td>
                     <td className={cell}>{p.note || "-"}</td>
@@ -540,6 +596,11 @@ function PaymentsTab({
                           Restore
                         </Button>
                       ) : null}
+                      {!isVoid && onEdit ? (
+                        <Button variant="ghost" className="px-3 py-1 text-[0.84rem]" disabled={busy} onClick={() => onEdit(p)}>
+                          Edit
+                        </Button>
+                      ) : null}
                       {!isVoid && onVoid ? (
                         <Button variant="ghost" className="px-3 py-1 text-[0.84rem] text-danger-ink" disabled={busy} onClick={() => onVoid(p)}>
                           Void
@@ -551,7 +612,7 @@ function PaymentsTab({
               })}
               {payments.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center text-ink-soft">
+                  <td colSpan={9} className="px-4 py-8 text-center text-ink-soft">
                     No payments recorded yet.
                   </td>
                 </tr>
@@ -561,81 +622,6 @@ function PaymentsTab({
         </div>
       </Card>
     </>
-  );
-}
-
-function PaymentDialog({
-  shipment: s,
-  balance,
-  onSaved,
-  onClose,
-}: {
-  shipment: Shipment;
-  balance: number;
-  onSaved: () => Promise<void>;
-  onClose: () => void;
-}) {
-  const [form, setForm] = useState({ date: karachiToday(), amount: balance > 0 ? String(balance) : "", reference: "", note: "" });
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
-  const draft = useFormDraft(`payment:${s.id}`, form, setForm);
-
-  function close() {
-    draft.clear();
-    onClose();
-  }
-
-  async function save() {
-    if (!isDate(form.date)) return setError("Enter a date from the year 2000 or later.");
-    if (!(Number(form.amount) > 0)) return setError("Enter an amount above 0.");
-    setBusy(true);
-    setError(null);
-    const { error: err } = await supabase.from("trade_payments").insert({
-      shipment_id: s.id,
-      payment_date: form.date,
-      amount: Number(form.amount),
-      reference: form.reference.trim() || null,
-      note: form.note.trim() || null,
-    });
-    if (err) {
-      setBusy(false);
-      return setError(err.message);
-    }
-    draft.clear();
-    await onSaved();
-  }
-
-  return (
-    <Dialog title="Record payment" onClose={close}>
-      <DraftBanner draft={draft} />
-      {error ? <ErrorNote message={error} /> : null}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <Field label="Date">
-          <input type="date" min="2000-01-01" className="field" value={form.date} onChange={(e) => set({ date: e.target.value })} />
-        </Field>
-        <Field label={`Amount (${s.currency})`}>
-          <input type="number" min="0" step="0.01" className="field" value={form.amount} onChange={(e) => set({ amount: e.target.value })} autoFocus />
-        </Field>
-        <Field label="Reference">
-          <input className="field" value={form.reference} onChange={(e) => set({ reference: e.target.value })} />
-        </Field>
-        <Field label="Note">
-          <input className="field" value={form.note} onChange={(e) => set({ note: e.target.value })} />
-        </Field>
-      </div>
-      {Number(form.amount) > Math.max(balance, 0) ? (
-        <p className="mt-3 text-[0.86rem] font-medium text-draft-ink">This is more than the balance of {money(s.currency, balance)}. You can still save it.</p>
-      ) : null}
-      <div className="mt-5 flex justify-end gap-2">
-        <Button variant="ghost" disabled={busy} onClick={close}>
-          Cancel
-        </Button>
-        <Button variant="primary" disabled={busy} onClick={() => void save()}>
-          {busy ? "Saving…" : "Save payment"}
-        </Button>
-      </div>
-    </Dialog>
   );
 }
 

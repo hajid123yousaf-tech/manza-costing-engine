@@ -76,6 +76,11 @@ export function PaymentBadge({ info }: { info: PaymentInfo }) {
   }
 }
 
+/** Next to a due date that was typed by hand. */
+export function ExtendedBadge() {
+  return <span className={cn(BADGE, "border-transparent bg-draft-bg text-draft-ink")}>Extended</span>;
+}
+
 export function StageBadge({ stage }: { stage: string }) {
   const tone = stage === "shipped" ? "border-transparent bg-lavender text-ink" : stage === "closed" ? GREEN : GREY;
   return <span className={cn(BADGE, tone)}>{stageLabel(stage)}</span>;
